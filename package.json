@@ -1,0 +1,31 @@
+{
+  "name": "night-shift-sabotage",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A multiplayer social deduction game for iPad Safari",
+  "scripts": {
+    "dev": "node --watch-path=server --watch-path=shared server/index.ts --dev",
+    "build": "tsc && vite build",
+    "start": "node server/index.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "test:e2e": "vite build && node test/e2e.ts"
+  },
+  "engines": {
+    "node": ">=22.18 <25"
+  },
+  "dependencies": {
+    "@colyseus/core": "^0.18.30",
+    "@colyseus/sdk": "^0.18.10",
+    "@colyseus/ws-transport": "^0.18.5",
+    "express": "^5.3.0",
+    "phaser": "^3.90.0",
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}
