@@ -1,5 +1,6 @@
 import { blocksSight, blocksWalk, type RoomId } from './map.ts';
-import { RADIUS, SPEED, TICK } from './constants.ts';
+import { DARK_SIGHT, RADIUS, SPEED, TICK } from './constants.ts';
+import type { Role, Sabotage, Settings } from './types.ts';
 
 /** One movement step. Server and client run this same code, so prediction matches exactly. */
 export function step(p: { x: number; y: number }, dx: number, dy: number, speed: number, sealed?: RoomId | null) {
@@ -50,3 +51,7 @@ export function canSee(a: { x: number; y: number }, b: { x: number; y: number },
   }
   return false;
 }
+
+/** How far a living player sees, in tiles. */
+export const sightOf = (role: Role, s: Settings, sabotage: Sabotage | null) =>
+  role === 'saboteur' ? s.saboteurSight : sabotage?.kind === 'power' ? Math.min(DARK_SIGHT, s.workerSight) : s.workerSight;
