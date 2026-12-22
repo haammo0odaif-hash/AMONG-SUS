@@ -1,8 +1,8 @@
 import * as Phaser from 'phaser';
-import { blocksSight, H, type StationId, W } from '../shared/map.ts';
+import { blocksSight, H, HALLS, type Rect, ROOMS, type StationId, VALVES, W } from '../shared/map.ts';
 import { ray, sightOf } from '../shared/move.ts';
 import type { PublicPlayer, View } from '../shared/types.ts';
-import { circle, ICONS, INK, PAPER, type Part, paste, SHOE, worker, wrappedWorker, YELLOW } from './art.ts';
+import { box, circle, ICONS, INK, PAPER, type Part, paste, shade, SHOE, STEEL, worker, wrappedWorker, YELLOW } from './art.ts';
 import { popupOpen } from './dom.ts';
 import { stick, updateHud, watching } from './hud.ts';
 import { FONT, grain, paintMap, stationSpot, TILE, WALL_TOP } from './mapart.ts';
@@ -24,11 +24,11 @@ class Doll {
   stride = 0;
   shown = false;
 
-  constructor(scene: World, p: PublicPlayer, labelColor: string) {
+  constructor(scene: World, p: PublicPlayer, mate: boolean) {
     const shadow = scene.add.image(0, 2, 'shadow').setAlpha(0.35);
     this.feet = [-1, 1].map((side) => scene.add.image(side * 13, 0, 'shoe').setScale(DOLL));
     this.body = scene.add.image(0, 4, scene.doll(`doll-${p.color}-${p.hat}`, worker(p.color, p.hat))).setOrigin(0.5, 268 / 292).setScale(DOLL);
-    this.label = scene.add.text(0, -168, p.name, { fontFamily: FONT, fontSize: '26px', fontStyle: '800', color: labelColor, stroke: INK, strokeThickness: 7 }).setOrigin(0.5);
+    this.label = scene.add.text(0, -168, mate ? `◆ ${p.name}` : p.name, { fontFamily: FONT, fontSize: '26px', fontStyle: '800', color: mate ? '#ff8a75' : PAPER, stroke: INK, strokeThickness: 7 }).setOrigin(0.5);
     this.box = scene.add.container(0, 0, [shadow, ...this.feet, this.body, this.label]).setVisible(false);
   }
 
@@ -61,10 +61,12 @@ class World extends Phaser.Scene {
   private dolls = new Map<string, Doll>();
   private bundles = new Map<string, Phaser.GameObjects.Image>();
   private marks: Phaser.GameObjects.Image[] = [];
+  private shutters: Phaser.GameObjects.Image[] = [];
   private fog!: Phaser.GameObjects.Graphics;
   private corners: { x: number; y: number }[] = [];
   private cornersFor: unknown = 0;
   private range = BIG;
+  private closing = false; // the shutters were down in the last frame
 
   create() {
     this.canvas('card', 128, 128, (ctx) => {
@@ -106,6 +108,10 @@ class World extends Phaser.Scene {
       ctx.translate(106, 26);
       paste(ctx, [[circle(0, 0, 18), YELLOW], ['M-4-12H4L2.500 3H-2.500Z', INK], [circle(0, 8, 3.2), INK]], 3);
     });
+    this.canvas('shutter', 160, 160, (ctx) => {
+      paste(ctx, [[box(6, 6, 148, 148), STEEL], [box(6, 6, 148, 14) + box(6, 140, 148, 14), YELLOW], ...[34, 60, 86, 112].map((y): Part => [box(14, y, 132, 12), shade(STEEL, 0.3)])], 5);
+    });
+    this.shutters = [0, 1].map(() => this.add.image(0, 0, 'shutter').setDepth(40).setVisible(false));
     this.fog = this.add.graphics().setDepth(50);
     this.cameras.main.setBackgroundColor(WALL_TOP);
   }
@@ -131,20 +137,45 @@ class World extends Phaser.Scene {
     const v = net.view, dt = Math.min(delta, 100);
     if (!v || v.phase === 'lobby') return this.clear();
     walk(dt, stick, v.phase === 'play' && !popupOpen());
-    const seen = visible(), { players, bodies } = seen;
+    const seen = visible(), { players, bodies } = seen, hall = v.me.watching === null ? null : HALLS[v.me.watching].rect;
     v.players.forEach((p, i) => this.bundle(p, bodies.get(i)));
     v.players.forEach((p, i) => {
-      const at = p.id !== v.you ? players.get(i) : v.me.out ? undefined : me, doll = this.dollFor(p, v);
+      const at = p.id !== v.you ? players.get(i) : v.me.out || hall ? undefined : me, doll = this.dollFor(p, v);
       if (at) doll.place(at.x, at.y, dt);
       else doll.hide();
     });
     updateHud(v, seen);
-    this.mark(v.phase === 'play' ? v.me.jobs.flatMap((job) => job.at.slice(job.step, job.step + 1)) : []);
+    const trouble: StationId[] = v.sabotage?.kind === 'power' ? ['breaker'] : v.sabotage?.kind === 'boiler' ? VALVES : [];
+    this.mark(v.phase === 'play' && !hall ? [...v.me.jobs.flatMap((job) => job.at.slice(job.step, job.step + 1)), ...trouble] : []);
+    this.shut(dt);
+    if (hall) return this.film(hall);
     const eye = v.me.out ? this.dolls.get(watching.id) ?? me : me, alive = v.phase === 'play' && !v.me.out;
     this.look(eye.x, eye.y, v);
     const range = alive ? sightOf(v.me.role, v.settings, v.sabotage) : BIG;
     this.range = Math.abs(range - this.range) > 20 ? range : this.range + (range - this.range) * (1 - Math.exp(-dt / 250));
     this.darken(eye.x, eye.y);
+  }
+
+  /** Slides the shutters of a jammed room down, or up again. */
+  private shut(dt: number) {
+    const room = sealed(), doors = room ? ROOMS[room].doors as Rect[] : [];
+    this.shutters.forEach((image, i) => {
+      const door = doors[i];
+      if (door) image.setPosition((door[0] + 1) * TILE, door[1] * TILE).setOrigin(0.5, 0).setVisible(true);
+      const down = Phaser.Math.Clamp(image.scaleY + ((door ? 1 : -1) * dt) / 220, 0, 1);
+      image.setScale(1, door && !this.closing ? 0 : down);
+      if (!down) image.setVisible(false);
+    });
+    this.closing = !!room;
+  }
+
+  /** Points the camera at a whole corridor, with everything around it blacked out. */
+  private film([x0, y0, x1, y1]: Rect) {
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, { width, height } = this.scale;
+    this.cameras.main.setZoom(Math.min((width * 0.94) / (w * TILE), (height * 0.7) / (h * TILE))).centerOn((x0 + w / 2) * TILE, (y0 + h / 2) * TILE);
+    this.fog.clear().fillStyle(DARK, 0.94);
+    for (const [x, y, fw, fh] of [[-BIG, -BIG, 3 * BIG, BIG + y0], [-BIG, y1 + 1, 3 * BIG, BIG], [-BIG, y0, BIG + x0, h], [x1 + 1, y0, BIG, h]]) this.fog.fillRect(x * TILE, y * TILE, fw * TILE, fh * TILE);
+    this.range = BIG;
   }
 
   /** Marks the machines where this player still has work. They show in the dark too. */
@@ -159,7 +190,7 @@ class World extends Phaser.Scene {
 
   private dollFor(p: PublicPlayer, v: View) {
     let doll = this.dolls.get(p.id);
-    if (!doll) this.dolls.set(p.id, (doll = new Doll(this, p, v.me.mates.includes(p.id) ? '#ff8a75' : PAPER)));
+    if (!doll) this.dolls.set(p.id, (doll = new Doll(this, p, v.me.mates.includes(p.id))));
     return doll;
   }
 

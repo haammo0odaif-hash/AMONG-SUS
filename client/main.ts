@@ -176,7 +176,7 @@ area.addEventListener('resize', lift);
 area.addEventListener('scroll', lift);
 
 let world: Promise<void> | undefined;
-let phase = '';
+let moment = ''; // popups close when the phase changes, or when this player is out
 function render() {
   const v = net.view, playing = !!v && v.phase !== 'lobby';
   title.hidden = !!v || tapped || net.resuming;
@@ -193,8 +193,8 @@ function render() {
     net.message = '';
   }
   if (!v) return closePopup();
-  if (v.phase !== phase) {
-    phase = v.phase;
+  if (v.phase + v.me.out !== moment) {
+    moment = v.phase + v.me.out;
     closePopup();
     letGo();
   }

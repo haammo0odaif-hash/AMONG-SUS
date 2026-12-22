@@ -8,6 +8,7 @@ export const USE_RANGE = 1.5;
 export const WRAP_RANGE = 1;
 export const REPORT_RANGE = 2;
 export const BUZZER_RANGE = 2.8; // from the middle of the meeting table
+export const LAG = 0.5; // extra reach the server allows, because players act on what they saw a moment ago
 
 export const DARK_SIGHT = 2; // worker sight during a power cut
 export const TUNNEL_COOLDOWN = 20;

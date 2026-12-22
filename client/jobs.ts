@@ -369,14 +369,61 @@ const GAMES: Record<JobType, { help: string[]; play: ((s: Stage) => void)[] }> =
 /** Opens a job's mini-game. Closing it early starts it over next time. */
 export function openJob(index: number, job: Job) {
   const { help, play } = GAMES[job.type];
-  const stage = new Stage(() => {
-    send('jobDone', index);
-    setTimeout(() => { if (stage.el.isConnected) closePopup(); }, 700);
-  });
-  popup(JOBS[job.type].name, [h('p', {}, help[job.step]), stage.el], () => {
-    stage.open = false;
-    send('job', -1);
-  }, 'game-card');
+  const stage = openStage(JOBS[job.type].name, help[job.step], () => send('jobDone', index), () => send('job', -1));
   send('job', index);
   play[job.step](stage);
+}
+
+/** Shows a stage that is not one of the jobs. `closed` runs however it ends. */
+function openStage(title: string, help: string, finish: () => void, closed: () => void) {
+  const stage = new Stage(() => {
+    finish();
+    setTimeout(() => { if (stage.el.isConnected) closePopup(); }, 700);
+  });
+  popup(title, [h('p', {}, help), stage.el], () => {
+    stage.open = false;
+    closed();
+  }, 'game-card');
+  return stage;
+}
+
+/** The breaker: flip every switch back up. */
+export function openBreaker() {
+  const s = openStage('Reset the breaker', 'Flip every switch up.', () => send('fix'), () => {});
+  s.put([[box(-350, -170, 700, 340), STEEL], [box(-330, -150, 660, 300), shade(STEEL, -0.35)]], WIDE / 2, TALL / 2);
+  const switches = [0, 1, 2, 3, 4].map((i) => {
+    const x = 144 + i * 128;
+    s.put([[box(-34, -104, 68, 208), PAPER], [box(-8, -84, 16, 168), INK]], x, TALL / 2 + 8, '', 1, 0);
+    const lamp = s.put([[circle(0, 0, 13), RED]], x, 88), knob = s.put([[box(-46, -30, 92, 60), YELLOW], [box(-30, -5, 60, 10), INK]], x, 294, 'switch');
+    knob.el.addEventListener('pointerdown', () => {
+      if (knob.stuck || !s.open) return;
+      knob.stuck = true;
+      knob.to(x, 164, true);
+      lamp.el.lastElementChild!.setAttribute('fill', '#8fe07f');
+      if (switches.every((k) => k.stuck)) s.done();
+    });
+    return knob;
+  });
+}
+
+/** A boiler valve: works only while a finger stays on it. */
+export function openValve(index: number) {
+  const s = openStage('Hold the valve!', 'Keep your finger on the wheel. Someone has to hold the other valve at the same time.', () => {}, () => send('valve', -1));
+  s.put([[box(-400, -24, 800, 48), STEEL], [box(-150, -34, 26, 68) + box(124, -34, 26, 68), shade(STEEL, -0.3)]], WIDE / 2, TALL / 2);
+  const wheel = s.put([[circle(0, 0, 150), RED], [circle(0, 0, 112), shade(RED, -0.4)], [box(-140, -17, 280, 34) + box(-17, -140, 34, 280), RED], [circle(0, 0, 36), YELLOW]], WIDE / 2, TALL / 2, 'valve');
+  let finger: number | null = null;
+  wheel.el.addEventListener('pointerdown', (e) => {
+    if (finger !== null) return;
+    finger = e.pointerId;
+    wheel.el.setPointerCapture(finger);
+    send('valve', index);
+    wheel.el.style.transition = 'transform .3s';
+    wheel.el.style.transform += ' rotate(40deg)';
+  });
+  for (const type of ['pointerup', 'pointercancel'] as const) wheel.el.addEventListener(type, (e) => {
+    if (e.pointerId !== finger) return;
+    finger = null;
+    send('valve', -1);
+    wheel.to(wheel.x, wheel.y, true);
+  });
 }

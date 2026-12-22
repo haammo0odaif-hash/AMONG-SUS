@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { RECONNECT_TIME } from '../shared/constants.ts';
+import { TUNNELS } from '../shared/map.ts';
 import { lobby, round, run } from './helpers.ts';
 
 test('saboteurs: 1 for 4-6 players, 2 for 7-10, and never enough to win at once', () => {
@@ -73,8 +74,18 @@ test('a worker is sent exactly the same data whoever the saboteur is', () => {
     const { game, p } = lobby(4);
     game.handle(p[0].id, 'start', 0);
     p.forEach((q, i) => Object.assign(q, { role: i === saboteur ? 'saboteur' : 'worker', jobs: [{ type: 'heads', at: ['heads1'], step: 0 }] }));
-    const sent: string[] = [];
-    for (let i = 0; i < 40; i++) {
+    const sent: string[] = [], others = p.filter((q) => q !== p[1]), victim = others.find((q) => q !== p[saboteur])!;
+    for (let i = 0; i < 80; i++) {
+      if (i === 10) for (const q of others) Object.assign(q, TUNNELS[0][1]);
+      if (i === 40) {
+        game.handle(p[saboteur].id, 'wrap', victim.id);
+        game.handle(p[saboteur].id, 'tunnel', 0);
+        assert.deepEqual([victim.out, p[saboteur].x], ['wrapped', TUNNELS[0][0].x]);
+      }
+      if (i === 70) {
+        game.handle(p[saboteur].id, 'sabotage', ['boiler']);
+        assert.ok(game.sabotage);
+      }
       run(game, 1);
       sent.push(JSON.stringify([game.viewFor(p[1]), game.snapFor(p[1])]));
     }
@@ -111,8 +122,8 @@ test('bots walk around, and a saboteur bot wraps people', () => {
   assert.equal(game.players.length, 6);
   game.handle(p[0].id, 'start', 0);
   game.players.forEach((q, i) => (q.role = i === 1 ? 'saboteur' : 'worker'));
-  run(game, 240);
-  const moved = game.players.filter((q) => q.bot && q.ack > 100);
-  assert.equal(moved.length, 5);
-  assert.ok(game.players.some((q) => q.out === 'wrapped'));
+  const wrapped = () => game.players.some((q) => q.out === 'wrapped');
+  for (let i = 0; i < 300 && !wrapped() && game.phase !== 'lobby'; i++) run(game, 1);
+  assert.ok(wrapped());
+  assert.equal(game.players.filter((q) => q.bot && q.ack > 100).length, 5, 'all bots have been walking');
 });

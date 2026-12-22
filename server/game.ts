@@ -1,15 +1,14 @@
 import { randomInt } from 'node:crypto';
 import {
-  BUZZER_RANGE, CHAT_MAX, COLORS, HATS, MAX_PLAYERS, MIN_JOB_TIME, MIN_PLAYERS, NAME_MAX, RECONNECT_TIME, REPORT_RANGE, RESULT_TIME, REVEAL_TIME, SETTINGS, TICK, USE_RANGE,
-  WRAP_RANGE,
+  BOILER_TIME, BUZZER_RANGE, CHAT_MAX, COLORS, HATS, LAG, MAX_PLAYERS, MIN_JOB_TIME, MIN_PLAYERS, NAME_MAX, RECONNECT_TIME, REPORT_RANGE, RESULT_TIME, REVEAL_TIME, SETTINGS,
+  SHUTTER_TIME, TICK, TUNNEL_COOLDOWN, USE_RANGE, WRAP_RANGE,
 } from '../shared/constants.ts';
-import { dist, JOBS, seat, type StationId, STATIONS } from '../shared/map.ts';
+import { blocksWalk, dist, HALLS, inRect, JOBS, ROOM_IDS, type RoomId, seat, type StationId, STATIONS, TUNNELS, VALVES } from '../shared/map.ts';
 import { canSee, sightOf, step } from '../shared/move.ts';
-import type { ChatLine, Job, JobType, Out, Over, Phase, Role, Settings, Snap, View } from '../shared/types.ts';
+import type { ChatLine, Job, JobType, Out, Over, Phase, Role, Sabotage, Settings, Snap, View } from '../shared/types.ts';
 import { Bot } from './bots.ts';
 
 const BURST = 10; // movement steps a player may catch up on after a network hiccup
-const LAG = 0.5; // extra reach in tiles, because players act on what they saw a moment ago
 const CHAT_KEPT = 40; // lines each group of readers can scroll back through
 const BOT_NAMES = ['Bolt', 'Widget', 'Sprocket', 'Pickle', 'Noodle', 'Biscuit', 'Gizmo', 'Pepper', 'Tinker', 'Waffle', 'Button', 'Crumpet'];
 
@@ -20,14 +19,17 @@ export interface Player {
   role: Role; out: Out | null;
   announced: boolean; // living players have been told this player is out
   jobs: Job[]; openJob: number; openedAt: number;
-  tapeAt: number; buzzed: boolean; vote: string | null; chatAt: number;
+  tapeAt: number; tunnelAt: number; buzzed: boolean; vote: string | null; chatAt: number;
+  watching: number | null; // the corridor on this player's security screen
+  valve: number; // which boiler valve they are holding, or -1
   seesOver: boolean; // still looking at the last round's ending
 }
 
 /** What every player starts a round with. */
 const fresh = () => ({
   inputs: [] as number[][], role: 'worker' as Role, out: null as Out | null, announced: false,
-  jobs: [] as Job[], openJob: -1, openedAt: 0, tapeAt: 0, buzzed: false, vote: null as string | null, chatAt: 0, seesOver: false,
+  jobs: [] as Job[], openJob: -1, openedAt: 0, tapeAt: 0, tunnelAt: 0, buzzed: false, vote: null as string | null, chatAt: 0,
+  watching: null as number | null, valve: -1, seesOver: false,
 });
 
 const isInt = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
@@ -49,9 +51,12 @@ export class Game {
   verdict: ReturnType<typeof tally> | null = null;
   chat: ChatLine[] = [];
   over: Over | null = null;
+  sabotage: Sabotage | null = null;
+  sabotageAt = 0; // when the saboteurs may break something again
   settings = Object.fromEntries(Object.entries(SETTINGS).map(([k, s]) => [k, s.def])) as unknown as Settings;
   private bots = new Map<string, Bot>();
   private count = 0;
+  private ticks = 0;
 
   constructor(code: string) {
     this.code = code;
@@ -99,6 +104,7 @@ export class Game {
     const p = this.get(id);
     if (!p) return;
     p.connected = false;
+    p.valve = -1;
     p.awayUntil = this.now + RECONNECT_TIME * 1000;
   }
 
@@ -108,6 +114,7 @@ export class Game {
     if (!p) return;
     p.connected = false;
     p.gone = true;
+    p.valve = -1;
     this.bots.delete(id);
     if (this.phase === 'lobby') this.players = this.players.filter((q) => q !== p);
     else if (!p.out) Object.assign(p, { out: 'left', announced: true });
@@ -158,8 +165,8 @@ export class Game {
       case 'wrap': {
         const target = this.players.find((q) => q.id === data);
         if (!active || p.role !== 'saboteur' || this.now < p.tapeAt || !target || target.out || target.role === 'saboteur') return;
-        if (dist(p, target) > WRAP_RANGE + LAG || !canSee(p, target, WRAP_RANGE + LAG)) return;
-        target.out = 'wrapped';
+        if (dist(p, target) > WRAP_RANGE + LAG || !canSee(p, target, WRAP_RANGE + LAG, this.sealed)) return;
+        Object.assign(target, { out: 'wrapped', watching: null, valve: -1 });
         this.bodies.push({ id: target.id, x: target.x, y: target.y });
         p.tapeAt = this.after(this.settings.tapeCooldown);
         this.checkWin();
@@ -168,6 +175,7 @@ export class Game {
       case 'job': // opens a job by its place in the player's list, or -1 to leave it
         p.openJob = isInt(data, 0, p.jobs.length - 1) && this.canDo(p, p.jobs[data]) ? data : -1;
         p.openedAt = this.now;
+        if (p.openJob >= 0) this.halt(p);
         return;
       case 'jobDone': {
         const job = p.jobs[p.openJob];
@@ -177,16 +185,43 @@ export class Game {
         this.checkWin();
         return;
       }
+      case 'sabotage': {
+        if (!active || p.role !== 'saboteur' || this.sabotage || this.now < this.sabotageAt || !Array.isArray(data)) return;
+        const [kind, room] = data;
+        if (kind === 'power') this.sabotage = { kind };
+        else if (kind === 'boiler') this.sabotage = { kind, endsAt: this.after(BOILER_TIME), held: [false, false] };
+        else if (kind === 'shutters' && ROOM_IDS.includes(room)) this.shut(room);
+        return;
+      }
+      case 'fix':
+        if (active && this.sabotage?.kind === 'power' && dist(p, STATIONS.breaker) <= USE_RANGE + LAG) this.calm();
+        return;
+      case 'valve': // holds one of the two valves, or lets go with -1
+        p.valve = active && this.sabotage?.kind === 'boiler' && isInt(data, 0, 1) && dist(p, STATIONS[VALVES[data]]) <= USE_RANGE + LAG ? data : -1;
+        if (p.valve >= 0) this.halt(p);
+        return;
+      case 'watch': // turns the security screen to a corridor, or off with null
+        p.watching = active && isInt(data, 0, HALLS.length - 1) && dist(p, STATIONS.console) <= USE_RANGE + LAG ? data : null;
+        if (p.watching !== null) this.halt(p);
+        return;
+      case 'tunnel': {
+        if (!active || p.role !== 'saboteur' || this.now < p.tunnelAt) return;
+        const [from, to] = [...TUNNELS, ...TUNNELS.map(([a, b]) => [b, a])].sort((a, b) => dist(p, a[0]) - dist(p, b[0]))[0];
+        if (dist(p, from) > USE_RANGE + LAG) return;
+        this.halt(p);
+        Object.assign(p, { x: to.x, y: to.y, tunnelAt: this.after(TUNNEL_COOLDOWN) });
+        return;
+      }
       case 'again':
         p.seesOver = false;
         return;
       case 'report': {
-        const body = active && this.bodies.find((b) => dist(p, b) <= REPORT_RANGE + LAG && canSee(p, b, REPORT_RANGE + LAG));
+        const body = active && this.bodies.find((b) => dist(p, b) <= REPORT_RANGE + LAG && canSee(p, b, REPORT_RANGE + LAG, this.sealed));
         if (body) this.meet(p, body.id);
         return;
       }
       case 'buzz':
-        if (!active || p.buzzed || dist(p, STATIONS.buzzer) > BUZZER_RANGE + LAG) return;
+        if (!active || p.buzzed || this.sabotage || dist(p, STATIONS.buzzer) > BUZZER_RANGE + LAG) return;
         p.buzzed = true;
         this.meet(p, null);
         return;
@@ -203,6 +238,50 @@ export class Game {
         return;
       }
     }
+  }
+
+  /** The room behind jammed shutters, if any. */
+  private get sealed(): RoomId | null {
+    return this.sabotage?.kind === 'shutters' ? this.sabotage.room : null;
+  }
+
+  /** Stops a player where they are: steps still waiting in the queue are skipped. */
+  private halt(p: Player) {
+    p.ack = p.inputs.at(-1)?.[0] ?? p.ack;
+    p.inputs = [];
+  }
+
+  /** Drops the shutters of a room. Anyone standing in a doorway is moved to the nearest free tile. */
+  private shut(room: RoomId) {
+    this.sabotage = { kind: 'shutters', endsAt: this.after(SHUTTER_TIME), room };
+    for (const p of this.players) {
+      const x = Math.floor(p.x), y = Math.floor(p.y);
+      if (!blocksWalk(x, y, room)) continue;
+      const free: { x: number; y: number }[] = [];
+      for (let ty = y - 2; ty <= y + 2; ty++) for (let tx = x - 2; tx <= x + 2; tx++) if (!blocksWalk(tx, ty, room)) free.push({ x: tx + 0.5, y: ty + 0.5 });
+      const { x: nx, y: ny } = free.sort((a, b) => dist(p, a) - dist(p, b))[0];
+      Object.assign(p, { x: nx, y: ny });
+    }
+  }
+
+  /** The sabotage is over, and the saboteurs have to wait before the next one. */
+  private calm() {
+    this.sabotage = null;
+    this.sabotageAt = this.after(this.settings.sabotageCooldown);
+    for (const p of this.players) p.valve = -1;
+  }
+
+  /** Watches the valves and the clock of the running sabotage. */
+  private trouble() {
+    const s = this.sabotage;
+    if (!s || s.kind === 'power') return;
+    if (s.kind === 'boiler') {
+      s.held = VALVES.map((_, i) => this.players.some((p) => p.valve === i));
+      if (s.held.every(Boolean)) return this.calm();
+    }
+    if (this.now < s.endsAt) return;
+    if (s.kind === 'boiler') this.end('saboteur', 'The boiler blew up.');
+    else this.calm();
   }
 
   /** Working takes standing at the right machine; players who are out use a tablet instead. */
@@ -232,14 +311,18 @@ export class Game {
     for (const p of this.players) Object.assign(p, fresh(), { seesOver: true });
     this.bodies = [];
     this.chat = [];
-    this.meeting = this.verdict = null;
+    this.meeting = this.verdict = this.sabotage = null;
     this.enter('lobby', 0);
   }
 
   private meet(caller: Player, body: string | null) {
     const news = this.players.filter((p) => p.out && !p.announced), living = this.players.filter((p) => !p.out);
     for (const p of news) p.announced = true;
-    for (const p of this.players) Object.assign(p, { vote: null, openJob: -1 });
+    for (const p of this.players) {
+      Object.assign(p, { vote: null, openJob: -1, watching: null, valve: -1 });
+      this.halt(p);
+    }
+    this.sabotage = null;
     living.forEach((p, i) => Object.assign(p, seat(i, living.length)));
     this.meeting = { caller: caller.id, body, news: news.map((p) => p.id) };
     this.bodies = [];
@@ -295,7 +378,8 @@ export class Game {
   private play() {
     this.meeting = this.verdict = null;
     this.enter('play', 0);
-    for (const p of this.players) p.tapeAt = p.role === 'saboteur' ? this.after(this.settings.tapeCooldown) : 0;
+    this.sabotageAt = this.after(this.settings.sabotageCooldown);
+    for (const p of this.players) if (p.role === 'saboteur') Object.assign(p, { tapeAt: this.after(this.settings.tapeCooldown), tunnelAt: this.after(TUNNEL_COOLDOWN) });
   }
 
   tick(dt: number) {
@@ -303,8 +387,9 @@ export class Game {
     for (const p of [...this.players]) if (!p.connected && !p.gone && this.now >= p.awayUntil) this.leave(p.id);
     const voted = this.phase === 'vote' && this.players.every((p) => p.out || !p.connected || p.vote);
     if (voted || (this.endsAt && this.now >= this.endsAt)) this.next();
-    if (this.phase !== 'lobby') for (const p of this.players) this.bots.get(p.id)?.tick(this.viewFor(p), this.snapFor(p));
+    if (this.phase !== 'lobby' && ++this.ticks % 3 === 0) for (const p of this.players) this.bots.get(p.id)?.tick(this.viewFor(p), this.snapFor(p));
     for (const p of this.players) this.walk(p, dt);
+    this.trouble();
   }
 
   private walk(p: Player, dt: number) {
@@ -313,7 +398,9 @@ export class Game {
       const [seq, dx, dy] = p.inputs.shift()!;
       p.ack = seq;
       p.budget--;
-      if (this.phase === 'play' && !p.out) step(p, dx / 100, dy / 100, this.settings.speed);
+      if (this.phase !== 'play' || p.out) continue;
+      step(p, dx / 100, dy / 100, this.settings.speed, this.sealed);
+      if (dx || dy) Object.assign(p, { watching: null, valve: -1 }); // walking away lets go of everything
     }
   }
 
@@ -327,23 +414,25 @@ export class Game {
         out: p.announced || v.out || p === v ? p.out : null,
       })),
       progress: all ? done / all : 0,
+      sabotage: this.sabotage,
       me: {
         role: v.role, out: v.out, jobs: v.jobs,
         mates: saboteur ? this.players.filter((p) => p !== v && p.role === 'saboteur').map((p) => p.id) : [],
-        tapeAt: v.tapeAt, buzzed: v.buzzed,
+        buzzed: v.buzzed, watching: v.watching,
+        tapeAt: v.tapeAt, tunnelAt: v.tunnelAt, sabotageAt: saboteur ? this.sabotageAt : 0,
       },
       meeting: this.meeting && { ...this.meeting, voted: this.phase === 'vote' ? this.players.filter((p) => p.vote).map((p) => p.id) : [] },
       verdict: this.verdict && { ...this.verdict, role: this.settings.reveal ? this.get(this.verdict.removed ?? '')?.role ?? null : null },
       chat: this.chat.filter((line) => !line.out || v.out),
       over: v.seesOver ? this.over : null,
-    } as View;
+    };
   }
 
-  /** Positions for one player, sent every tick: only what is in sight, or everything once they are out. */
+  /** Positions for one player, sent every tick: only what is in sight or on their security screen, or everything once they are out. */
   snapFor(v: Player): Snap {
-    const all = this.phase !== 'play' || !!v.out, range = sightOf(v.role, this.settings, null);
+    const all = this.phase !== 'play' || !!v.out, range = sightOf(v.role, this.settings, this.sabotage), hall = v.watching === null ? null : HALLS[v.watching].rect;
     const pack = (list: { x: number; y: number; i: number }[]) =>
-      list.filter((o) => all || canSee(v, o, range)).flatMap((o) => [o.i, Math.round(o.x * 100), Math.round(o.y * 100)]);
+      list.filter((o) => all || (hall ? inRect(o.x, o.y, hall) : canSee(v, o, range, this.sealed))).flatMap((o) => [o.i, Math.round(o.x * 100), Math.round(o.y * 100)]);
     return {
       t: Math.round(this.now), ack: v.ack, x: v.x, y: v.y,
       p: pack(this.players.flatMap((o, i) => (o === v || o.out ? [] : [{ x: o.x, y: o.y, i }]))),

@@ -70,7 +70,7 @@ test('a dropped player gets the same seat back, even while the old socket still 
 
 test('garbage messages are ignored', async () => {
   const [host, bob] = await four();
-  for (const type of ['move', 'look', 'setting', 'kick', 'start', 'nope', 42]) {
+  for (const type of ['move', 'look', 'setting', 'kick', 'bot', 'start', 'wrap', 'job', 'jobDone', 'sabotage', 'fix', 'valve', 'watch', 'tunnel', 'again', 'report', 'buzz', 'vote', 'chat', 'nope', 42]) {
     for (const data of [undefined, null, 1, 'x', [], [1], [1, 2, 3, 4], { a: 1 }, [NaN, 1, 1], [1, 1e9, 0]]) bob.room.send(type as string, data);
   }
   bob.room.send('look', [7, 7]);
