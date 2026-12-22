@@ -202,7 +202,7 @@ try {
     await until(() => !game.sabotage, 'the boiler to cool down');
     await all((ipad) => ipad.touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }), [left, right]);
     say('two iPads held the valves together');
-    await walk(third, STATIONS.buzzer, 2.5);
+    await walk(third, { x: 30.5, y: 17.5 }); // beside the table, which the buzzer is on
     await press(third, 'Use');
     await third.page.tap('[aria-label="Press the buzzer"]');
     await until(() => game.phase === 'discuss', 'the meeting');

@@ -1,0 +1,10 @@
+# Render reads this file: New > Blueprint, then pick this repository. The README explains the steps.
+services:
+  - type: web
+    name: night-shift-sabotage
+    runtime: node
+    plan: free
+    # region: frankfurt   # Choose the one nearest to your players before the first deploy: oregon (default), ohio, virginia, frankfurt or singapore.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node server/index.ts
+    healthCheckPath: /__healthcheck
