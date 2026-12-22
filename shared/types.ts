@@ -41,8 +41,10 @@ export interface View {
   meeting: { caller: string; body: string | null; news: string[]; voted: string[] } | null;
   verdict: { removed: string | null; role: Role | null; counts: [string, number][] } | null;
   chat: ChatLine[];
-  over: { winner: Role; why: string; roles: [string, Role][] } | null;
+  over: Over | null; // the last round's ending, until this player taps "Play again"
 }
+
+export interface Over { winner: Role; why: string; cast: { name: string; color: number; hat: number; role: Role }[] }
 
 /** Sent every tick while people can walk. `p` and `b` are flat [roster index, x*100, y*100] triples. */
 export interface Snap { t: number; ack: number; x: number; y: number; p: number[]; b: number[] }

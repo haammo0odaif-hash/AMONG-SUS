@@ -9,13 +9,18 @@ export async function openBrowser() {
   return chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] });
 }
 
-/** One iPad: its own touch screen, its own storage. */
-export async function openIpad(browser: any, url: string, size: readonly [number, number] = IPADS.air11, scale = 1) {
+/**
+ * One iPad: its own touch screen, its own storage. There is no graphics chip here, so drawing the map eats the
+ * processor. `map: false` shrinks the map to a stamp for tests that only touch what is in front of it.
+ */
+export async function openIpad(browser: any, url: string, size: readonly [number, number] = IPADS.air11, { scale = 1, map = true } = {}) {
   const context = await browser.newContext({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: scale, hasTouch: true, isMobile: true });
   const page = await context.newPage();
+  page.setDefaultTimeout(8000);
   const errors: string[] = [];
   page.on('pageerror', (e: Error) => errors.push(e.message));
   page.on('console', (m: any) => m.type() === 'error' && errors.push(m.text()));
   await page.goto(url);
+  if (!map) await page.addStyleTag({ content: '#world { width: 96px; height: 64px; }' });
   return { page, context, errors, touch: await context.newCDPSession(page) };
 }

@@ -6,8 +6,8 @@ export const INK = '#2b1a12', PAPER = '#fff6e5', KRAFT = '#d9a565', YELLOW = '#e
 /** One piece of cut paper: an SVG path, its color, and optionally where it goes (x, y, degrees). */
 export type Part = [d: string, fill: string, at?: [number, number, number?]];
 
-const circle = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
-const box = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${h}h${-w}Z`;
+export const circle = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
+export const box = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${h}h${-w}Z`;
 
 /** Mixes a color towards black (by < 0) or white (by > 0). */
 export function shade(hex: string, by: number) {
@@ -33,7 +33,7 @@ const HAT_ART: [string, string][][] = [
   [['M-19 0C-27-22-23-45-13-45S-3-20-5 0Z', 'c'], ['M-15-4C-20-20-18-37-13-37S-8-18-9-4Z', PAPER], ['M19 0C27-22 23-45 13-45S3-20 5 0Z', 'c'], ['M15-4C20-20 18-37 13-37S8-18 9-4Z', PAPER], ['M-25 2Q0-12 25 2V8Q0-4-25 8Z', 'd']],
 ];
 
-const SKIN = '#f0c08d';
+export const SKIN = '#f0c08d';
 export const SHOE: Part[] = [['M-9-2C-9-9 9-9 10-2Q10 3 0 3T-9-2Z', '#5a3a26']];
 
 function hatParts(color: number, hat: number, at: [number, number, number?]): Part[] {
@@ -138,7 +138,8 @@ export function paste(ctx: CanvasRenderingContext2D, parts: readonly Part[], edg
   ctx.restore();
 }
 
-const pieces = (parts: readonly Part[], edge: number) => {
+/** The same pieces as SVG markup. */
+export const pieces = (parts: readonly Part[], edge: number) => {
   const path = ([d, fill, at]: Part) => `<path d="${d}" fill="${fill}"${at ? ` transform="translate(${at[0]} ${at[1]}) rotate(${at[2] ?? 0})"` : ''}/>`;
   const body = parts.map(path).join('');
   return (edge ? `<g stroke="${PAPER}" stroke-width="${edge * 2}" stroke-linejoin="round">${body}</g>` : '') + body;

@@ -139,14 +139,30 @@ function drawReveal(v: View) {
   sync(reveal, [me, v.me.role, v.me.mates], () => [h('div', { className: 'card' }, // both roles get the same card, so a glance from the side gives nothing away
     h('p', {}, 'Tonight you are a'), h('h2', {}, saboteur ? 'Saboteur' : 'Worker'),
     h('div', { className: 'cast' }, ...[me, ...mates].map((p) => h('figure', {}, avatar(p.color, p.hat), h('figcaption', { dir: 'auto' }, p.name)))),
-    h('p', {}, saboteur ? `Wrap workers in tape and break machines. Don’t get caught.${mates.length ? ' You work together.' : ''}` : 'Finish the toy order, and find out who is ruining it.'))]);
+    h('p', {}, saboteur ? `Wrap workers in tape and break machines. Your jobs are fake: use them to blend in.${mates.length ? ' You work together.' : ''}` : 'Finish the toy order, and find out who is ruining it.'))]);
+}
+
+// ---- The end of a round ----
+const ending = h('section', { className: 'screen ending' });
+function drawEnding(v: View) {
+  const { winner, why, cast } = v.over!, mine = cast.find((c) => c.name === v.players.find((p) => p.id === v.you)!.name)?.role;
+  sync(ending, v.over, () => [
+    h('h1', {}, winner === 'worker' ? 'Workers win!' : 'Saboteurs win!'),
+    h('p', { className: 'note' }, h('b', {}, mine === winner ? 'You won. ' : 'You lost. '), why),
+    h('div', { className: 'row' }, ...(['saboteur', 'worker'] as const).map((role) => {
+      const team = cast.filter((c) => c.role === role);
+      return h('div', { className: 'card' }, h('h2', {}, role === 'worker' ? 'Workers' : team.length > 1 ? 'Saboteurs' : 'Saboteur'),
+        h('div', { className: 'cast' }, ...team.map((c) => h('figure', {}, avatar(c.color, c.hat), h('figcaption', { dir: 'auto' }, c.name)))));
+    })),
+    h('button', { className: 'big', onclick: () => send('again') }, 'Play again'),
+  ]);
 }
 
 // ---- Reconnecting and rotating ----
 const away = h('section', { className: 'screen cover away', role: 'status' }, h('div', { className: 'card' }, h('h2', {}, 'Reconnecting…'), h('p', {}, 'Your spot is saved for 30 seconds.')));
 const rotate = h('section', { className: 'screen cover rotate' }, h('div', { className: 'card' }, h('h2', {}, 'Turn your iPad sideways')));
 
-ui.append(title, join, lobby, hud, reveal, meeting, result, away, rotate);
+ui.append(title, join, lobby, hud, reveal, meeting, result, ending, away, rotate);
 
 // The on-screen keyboard covers the page instead of shrinking it, so the screens are lifted above it.
 const area = window.visualViewport!, root = document.documentElement;
@@ -165,7 +181,8 @@ function render() {
   const v = net.view, playing = !!v && v.phase !== 'lobby';
   title.hidden = !!v || tapped || net.resuming;
   join.hidden = !!v || !tapped || net.resuming;
-  lobby.hidden = !v || playing;
+  lobby.hidden = !v || playing || !!v.over;
+  ending.hidden = !v?.over;
   hud.hidden = !playing;
   reveal.hidden = v?.phase !== 'reveal';
   meeting.hidden = v?.phase !== 'discuss' && v?.phase !== 'vote';
@@ -184,7 +201,8 @@ function render() {
   world ??= import('./world.ts').then((m) => m.startWorld(document.getElementById('world')!));
   saved.name = v.players.find((p) => p.id === v.you)!.name;
   localStorage.setItem(LOOK, JSON.stringify(saved));
-  if (!playing) drawLobby(v);
+  if (v.over) drawEnding(v);
+  else if (!playing) drawLobby(v);
   else if (v.phase === 'reveal') drawReveal(v);
   else if (v.phase === 'result') drawResult(v);
   else if (v.phase !== 'play') drawMeeting(v);

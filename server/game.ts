@@ -1,10 +1,11 @@
 import { randomInt } from 'node:crypto';
 import {
-  BUZZER_RANGE, CHAT_MAX, COLORS, HATS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, RECONNECT_TIME, REPORT_RANGE, RESULT_TIME, REVEAL_TIME, SETTINGS, TICK, WRAP_RANGE,
+  BUZZER_RANGE, CHAT_MAX, COLORS, HATS, MAX_PLAYERS, MIN_JOB_TIME, MIN_PLAYERS, NAME_MAX, RECONNECT_TIME, REPORT_RANGE, RESULT_TIME, REVEAL_TIME, SETTINGS, TICK, USE_RANGE,
+  WRAP_RANGE,
 } from '../shared/constants.ts';
-import { dist, seat, STATIONS } from '../shared/map.ts';
+import { dist, JOBS, seat, type StationId, STATIONS } from '../shared/map.ts';
 import { canSee, sightOf, step } from '../shared/move.ts';
-import type { ChatLine, Out, Phase, Role, Settings, Snap, View } from '../shared/types.ts';
+import type { ChatLine, Job, JobType, Out, Over, Phase, Role, Settings, Snap, View } from '../shared/types.ts';
 import { Bot } from './bots.ts';
 
 const BURST = 10; // movement steps a player may catch up on after a network hiccup
@@ -18,11 +19,16 @@ export interface Player {
   x: number; y: number; inputs: number[][]; ack: number; budget: number;
   role: Role; out: Out | null;
   announced: boolean; // living players have been told this player is out
+  jobs: Job[]; openJob: number; openedAt: number;
   tapeAt: number; buzzed: boolean; vote: string | null; chatAt: number;
+  seesOver: boolean; // still looking at the last round's ending
 }
 
 /** What every player starts a round with. */
-const fresh = () => ({ inputs: [] as number[][], role: 'worker' as Role, out: null as Out | null, announced: false, tapeAt: 0, buzzed: false, vote: null as string | null, chatAt: 0 });
+const fresh = () => ({
+  inputs: [] as number[][], role: 'worker' as Role, out: null as Out | null, announced: false,
+  jobs: [] as Job[], openJob: -1, openedAt: 0, tapeAt: 0, buzzed: false, vote: null as string | null, chatAt: 0, seesOver: false,
+});
 
 const isInt = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
 
@@ -42,6 +48,7 @@ export class Game {
   meeting: { caller: string; body: string | null; news: string[] } | null = null;
   verdict: ReturnType<typeof tally> | null = null;
   chat: ChatLine[] = [];
+  over: Over | null = null;
   settings = Object.fromEntries(Object.entries(SETTINGS).map(([k, s]) => [k, s.def])) as unknown as Settings;
   private bots = new Map<string, Bot>();
   private count = 0;
@@ -108,6 +115,7 @@ export class Game {
       const humans = this.players.filter((q) => !q.bot && !q.gone);
       this.host = (humans.find((q) => q.connected) ?? humans[0])?.id ?? '';
     }
+    this.checkWin();
   }
 
   /** Every message a player can send. Anything malformed or not allowed right now is ignored. */
@@ -154,8 +162,24 @@ export class Game {
         target.out = 'wrapped';
         this.bodies.push({ id: target.id, x: target.x, y: target.y });
         p.tapeAt = this.after(this.settings.tapeCooldown);
+        this.checkWin();
         return;
       }
+      case 'job': // opens a job by its place in the player's list, or -1 to leave it
+        p.openJob = isInt(data, 0, p.jobs.length - 1) && this.canDo(p, p.jobs[data]) ? data : -1;
+        p.openedAt = this.now;
+        return;
+      case 'jobDone': {
+        const job = p.jobs[p.openJob];
+        if (!job || data !== p.openJob || !this.canDo(p, job) || this.now - p.openedAt < MIN_JOB_TIME * 1000) return;
+        job.step++;
+        p.openJob = -1;
+        this.checkWin();
+        return;
+      }
+      case 'again':
+        p.seesOver = false;
+        return;
       case 'report': {
         const body = active && this.bodies.find((b) => dist(p, b) <= REPORT_RANGE + LAG && canSee(p, b, REPORT_RANGE + LAG));
         if (body) this.meet(p, body.id);
@@ -181,10 +205,41 @@ export class Game {
     }
   }
 
+  /** Working takes standing at the right machine; players who are out use a tablet instead. */
+  private canDo(p: Player, job: Job) {
+    return this.phase === 'play' && job.step < job.at.length && (!!p.out || dist(p, STATIONS[job.at[job.step]]) <= USE_RANGE + LAG);
+  }
+
+  /** Finished steps out of all steps. Saboteurs' jobs are fake, and work left by someone who is gone for good is forgiven. */
+  private work() {
+    const jobs = this.players.filter((p) => p.role === 'worker').flatMap((p) => p.jobs.map((j) => ({ done: j.step, all: p.gone ? j.step : j.at.length })));
+    return { done: jobs.reduce((sum, j) => sum + j.done, 0), all: jobs.reduce((sum, j) => sum + j.all, 0) };
+  }
+
+  /** Ends the round if somebody has won. */
+  private checkWin() {
+    if (this.phase === 'lobby') return;
+    const living = this.players.filter((p) => !p.out), saboteurs = living.filter((p) => p.role === 'saboteur').length, { done, all } = this.work();
+    if (!saboteurs) this.end('worker', 'Every saboteur is gone.');
+    else if (saboteurs >= living.length - saboteurs) this.end('saboteur', 'There are not enough workers left to stop them.');
+    else if (done >= all) this.end('worker', 'The whole toy order is finished.');
+  }
+
+  /** Everyone goes back to the lobby, where each player first sees how it ended. */
+  private end(winner: Role, why: string) {
+    this.over = { winner, why, cast: this.players.map(({ name, color, hat, role }) => ({ name, color, hat, role })) };
+    this.players = this.players.filter((p) => !p.gone);
+    for (const p of this.players) Object.assign(p, fresh(), { seesOver: true });
+    this.bodies = [];
+    this.chat = [];
+    this.meeting = this.verdict = null;
+    this.enter('lobby', 0);
+  }
+
   private meet(caller: Player, body: string | null) {
     const news = this.players.filter((p) => p.out && !p.announced), living = this.players.filter((p) => !p.out);
     for (const p of news) p.announced = true;
-    for (const p of this.players) p.vote = null;
+    for (const p of this.players) Object.assign(p, { vote: null, openJob: -1 });
     living.forEach((p, i) => Object.assign(p, seat(i, living.length)));
     this.meeting = { caller: caller.id, body, news: news.map((p) => p.id) };
     this.bodies = [];
@@ -204,7 +259,10 @@ export class Game {
   private next() {
     if (this.phase === 'discuss') this.enter('vote', this.settings.voting);
     else if (this.phase === 'vote') this.countVotes();
-    else this.play();
+    else {
+      this.play();
+      this.checkWin(); // only now, so that everyone could see the result of the vote
+    }
   }
 
   private after(seconds: number) {
@@ -220,11 +278,17 @@ export class Game {
     const n = this.players.length;
     // Saboteurs win when they equal the workers, so they must start as a clear minority.
     const saboteurs = Math.min(this.settings.saboteurs || (n <= 6 ? 1 : 2), Math.ceil(n / 2) - 1);
-    shuffle(this.players).forEach((p, i) => Object.assign(p, fresh(), { role: i < saboteurs ? 'saboteur' : 'worker' }));
+    shuffle(this.players).forEach((p, i) => Object.assign(p, fresh(), { role: i < saboteurs ? 'saboteur' : 'worker', jobs: this.jobList() }));
     this.players.forEach((p, i) => Object.assign(p, seat(i, n)));
     this.bodies = [];
     this.chat = [];
     this.enter('reveal', REVEAL_TIME);
+  }
+
+  /** Different jobs, each at one of its places. */
+  private jobList(): Job[] {
+    const types = shuffle(Object.keys(JOBS) as JobType[]).slice(0, this.settings.jobs);
+    return types.map((type) => ({ type, at: JOBS[type].at[randomInt(JOBS[type].at.length)] as StationId[], step: 0 }));
   }
 
   /** Everyone walks again, with full cooldowns. */
@@ -255,21 +319,23 @@ export class Game {
 
   /** Slow-changing data for one player. This and snapFor are the only ways game data leaves the server. */
   viewFor(v: Player): View {
-    const saboteur = v.role === 'saboteur';
+    const saboteur = v.role === 'saboteur', { done, all } = this.work();
     return {
       code: this.code, phase: this.phase, endsAt: this.endsAt, host: this.host, you: v.id, settings: this.settings,
       players: this.players.map((p) => ({
         id: p.id, name: p.name, color: p.color, hat: p.hat, bot: p.bot, connected: p.connected,
         out: p.announced || v.out || p === v ? p.out : null,
       })),
+      progress: all ? done / all : 0,
       me: {
-        role: v.role, out: v.out,
+        role: v.role, out: v.out, jobs: v.jobs,
         mates: saboteur ? this.players.filter((p) => p !== v && p.role === 'saboteur').map((p) => p.id) : [],
         tapeAt: v.tapeAt, buzzed: v.buzzed,
       },
       meeting: this.meeting && { ...this.meeting, voted: this.phase === 'vote' ? this.players.filter((p) => p.vote).map((p) => p.id) : [] },
       verdict: this.verdict && { ...this.verdict, role: this.settings.reveal ? this.get(this.verdict.removed ?? '')?.role ?? null : null },
       chat: this.chat.filter((line) => !line.out || v.out),
+      over: v.seesOver ? this.over : null,
     } as View;
   }
 

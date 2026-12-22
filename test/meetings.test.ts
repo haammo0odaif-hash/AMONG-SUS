@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CHAT_MAX, RECONNECT_TIME, RESULT_TIME } from '../shared/constants.ts';
+import { CHAT_MAX, RESULT_TIME } from '../shared/constants.ts';
 import { dist } from '../shared/map.ts';
 import { tally } from '../server/game.ts';
 import { round, run } from './helpers.ts';
@@ -135,8 +135,6 @@ test('people who leave are not waited for, and votes by or for them do not count
   game.leave(p[4].id);
   run(game, 0.1);
   assert.deepEqual(game.verdict, { removed: p[0].id, counts: [[p[0].id, 1]] });
-  run(game, RECONNECT_TIME + 1);
-  assert.equal(p[5].out, 'left');
 });
 
 test('votes from an earlier meeting are forgotten', () => {

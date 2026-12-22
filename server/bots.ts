@@ -45,18 +45,19 @@ export class Bot {
   }
 
   tick(v: View, s: Snap) {
-    if (v.phase !== 'play' || v.me.out) {
+    if (v.phase !== 'play') {
       this.plan = null;
       this.path = [];
+      this.seen.clear();
       if (!v.me.out) this.meet(v, s);
       return;
     }
     this.sayAt = this.voteAt = 0;
     if (s.t >= this.thinkAt) {
       this.thinkAt = s.t + between(150, 300);
-      this.watch(v, s);
-      if (v.me.role === 'saboteur') this.hunt(v, s);
-      if (!this.plan) this.nextJob(s);
+      if (!v.me.out) this.watch(v, s);
+      if (!v.me.out && v.me.role === 'saboteur') this.hunt(v, s);
+      if (!this.plan) this.nextJob(v, s);
     }
     this.follow(s);
   }
@@ -109,8 +110,15 @@ export class Bot {
     this.suspect = '';
   }
 
-  private nextJob(s: Snap) {
-    this.go(s, pick(Object.values(STATIONS)), between(3000, 8000));
+  /** Does an unfinished job, or wanders about when there is none. */
+  private nextJob(v: View, s: Snap) {
+    const todo = v.me.jobs.flatMap((job, i) => (job.step < job.at.length ? [i] : [])), time = between(5000, 10_000);
+    if (!todo.length) return v.me.out ? undefined : this.go(s, pick(Object.values(STATIONS)), time / 2);
+    const i = pick(todo), job = v.me.jobs[i], work = [time, () => this.act('jobDone', i), () => this.act('job', i)] as const;
+    if (v.me.out) {
+      this.path = [];
+      this.plan = { stay: work[0], until: 0, done: work[1], start: work[2] };
+    } else this.go(s, STATIONS[job.at[job.step]], ...work);
   }
 
   /** Follows a worker who is alone, wraps them, and walks away. */
@@ -126,6 +134,6 @@ export class Bot {
     if (dist(s, target) > WRAP_RANGE) return this.go(s, target);
     this.act('wrap', target.id);
     this.plan = null;
-    this.nextJob(s);
+    this.nextJob(v, s);
   }
 }

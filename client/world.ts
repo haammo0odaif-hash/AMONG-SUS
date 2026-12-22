@@ -1,11 +1,11 @@
 import * as Phaser from 'phaser';
-import { blocksSight, H, W } from '../shared/map.ts';
+import { blocksSight, H, type StationId, W } from '../shared/map.ts';
 import { ray, sightOf } from '../shared/move.ts';
 import type { PublicPlayer, View } from '../shared/types.ts';
-import { ICONS, INK, PAPER, type Part, paste, SHOE, worker, wrappedWorker } from './art.ts';
+import { circle, ICONS, INK, PAPER, type Part, paste, SHOE, worker, wrappedWorker, YELLOW } from './art.ts';
 import { popupOpen } from './dom.ts';
 import { stick, updateHud, watching } from './hud.ts';
-import { FONT, grain, paintMap, TILE, WALL_TOP } from './mapart.ts';
+import { FONT, grain, paintMap, stationSpot, TILE, WALL_TOP } from './mapart.ts';
 import { me, net, sealed, visible, walk } from './net.ts';
 
 const CHUNK = 20; // tiles per side of one map texture, small enough for every iPad's GPU
@@ -60,6 +60,7 @@ class Doll {
 class World extends Phaser.Scene {
   private dolls = new Map<string, Doll>();
   private bundles = new Map<string, Phaser.GameObjects.Image>();
+  private marks: Phaser.GameObjects.Image[] = [];
   private fog!: Phaser.GameObjects.Graphics;
   private corners: { x: number; y: number }[] = [];
   private cornersFor: unknown = 0;
@@ -96,6 +97,15 @@ class World extends Phaser.Scene {
       ctx.scale(1.6, 1.6);
       paste(ctx, ICONS.wrap, 2.5);
     });
+    this.canvas('mark', 132, 132, (ctx) => {
+      ctx.strokeStyle = YELLOW;
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.roundRect(18, 26, 88, 88, 20);
+      ctx.stroke();
+      ctx.translate(106, 26);
+      paste(ctx, [[circle(0, 0, 18), YELLOW], ['M-4-12H4L2.500 3H-2.500Z', INK], [circle(0, 8, 3.2), INK]], 3);
+    });
     this.fog = this.add.graphics().setDepth(50);
     this.cameras.main.setBackgroundColor(WALL_TOP);
   }
@@ -129,11 +139,22 @@ class World extends Phaser.Scene {
       else doll.hide();
     });
     updateHud(v, seen);
+    this.mark(v.phase === 'play' ? v.me.jobs.flatMap((job) => job.at.slice(job.step, job.step + 1)) : []);
     const eye = v.me.out ? this.dolls.get(watching.id) ?? me : me, alive = v.phase === 'play' && !v.me.out;
     this.look(eye.x, eye.y, v);
     const range = alive ? sightOf(v.me.role, v.settings, v.sabotage) : BIG;
     this.range = Math.abs(range - this.range) > 20 ? range : this.range + (range - this.range) * (1 - Math.exp(-dt / 250));
     this.darken(eye.x, eye.y);
+  }
+
+  /** Marks the machines where this player still has work. They show in the dark too. */
+  private mark(stations: StationId[]) {
+    while (this.marks.length < stations.length) this.marks.push(this.add.image(0, 0, 'mark').setOrigin(62 / 132, 70 / 132).setDepth(60));
+    this.marks.forEach((image, i) => {
+      const at = stations[i] && stationSpot(stations[i]);
+      image.setVisible(!!at);
+      if (at) image.setPosition(at.x, at.y).setAlpha(0.75 + Math.sin(this.time.now / 300) * 0.25);
+    });
   }
 
   private dollFor(p: PublicPlayer, v: View) {
@@ -168,6 +189,7 @@ class World extends Phaser.Scene {
     for (const image of this.bundles.values()) image.destroy();
     this.dolls.clear();
     this.bundles.clear();
+    this.mark([]);
   }
 
   /** Points the camera. The zoom depends on settings only, so it never hints at anyone's role. */

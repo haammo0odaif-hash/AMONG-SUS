@@ -72,7 +72,7 @@ test('a worker is sent exactly the same data whoever the saboteur is', () => {
   const seen = [0, 2, 3].map((saboteur) => {
     const { game, p } = lobby(4);
     game.handle(p[0].id, 'start', 0);
-    p.forEach((q, i) => (q.role = i === saboteur ? 'saboteur' : 'worker'));
+    p.forEach((q, i) => Object.assign(q, { role: i === saboteur ? 'saboteur' : 'worker', jobs: [{ type: 'heads', at: ['heads1'], step: 0 }] }));
     const sent: string[] = [];
     for (let i = 0; i < 40; i++) {
       run(game, 1);
