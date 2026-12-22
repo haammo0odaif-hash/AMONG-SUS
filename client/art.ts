@@ -99,11 +99,12 @@ export const ICONS = {
   boiler: [[circle(0, 0, 20), PAPER], ['M0 0L14-14A20 20 0 0 1 14 14Z', RED], ['M-3 3L11-11L4 5Z', INK], [circle(0, 0, 4), INK]],
   shutters: [[box(-20, -18, 40, 36), STEEL], [box(-16, -13, 32, 5) + box(-16, -4, 32, 5) + box(-16, 5, 32, 5), KRAFT]],
   map: [['M-20-13L-7-18V14L-20 19Z', PAPER], ['M-7-18L7-13V19L-7 14Z', '#f0d8ab'], ['M7-13L20-18V14L7 19Z', PAPER], [circle(1, 0, 5), RED]],
-  menu: [[box(-17, -14, 34, 7) + box(-17, -3, 34, 7) + box(-17, 8, 34, 7), PAPER]],
+  menu: [[box(-16, -14, 32, 3) + box(-16, -1.5, 32, 3) + box(-16, 11, 32, 3), PAPER]],
   sound: [['M-20-7H-10L2-17V17L-10 7H-20Z', PAPER], ['M7-9Q14 0 7 9L11 13Q21 0 11-13Z', PAPER]],
   muted: [['M-20-7H-10L2-17V17L-10 7H-20Z', PAPER], ['M7-7L10-10L15-5L20-10L23-7L18-2L23 3L20 6L15 1L10 6L7 3L12-2Z', RED]],
   crown: [['M-19 13L-21-11L-9 0L0-17L9 0L21-11L19 13Z', YELLOW]],
   tablet: [[box(-21, -16, 42, 32), INK], [box(-17, -12, 34, 24), PAPER], ['M-9 0L-6-4L-2 1L8-9L11-5L-2 8Z', GREEN]],
+  turn: [[box(-21, -16, 42, 32), INK], [box(-17, -12, 34, 24), '#8fd0c4'], ['M-9 0A9 9 0 1 1 0 9V5A5 5 0 1 0-5 0Z', INK], ['M1 1V13L-8 7Z', INK]],
   check: [['M-17 0L-10-8L-3 1L12-15L19-8L-3 15Z', GREEN]],
   bot: [[box(-2, -23, 4, 8), INK], [box(-17, -15, 34, 29), STEEL], [circle(-7, -2, 4) + circle(7, -2, 4), YELLOW]],
 } satisfies Record<string, Part[]>;

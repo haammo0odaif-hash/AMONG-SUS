@@ -1,6 +1,7 @@
 import { JOBS } from '../shared/map.ts';
 import type { Job, JobType } from '../shared/types.ts';
 import { BLUE, box, circle, GREEN, ICONS, INK, KRAFT, PAPER, type Part, pieces, RED, shade, SKIN, STEEL, WOOD, YELLOW } from './art.ts';
+import { play as sound } from './audio.ts';
 import { closePopup, h, popup, svg } from './dom.ts';
 import { send } from './net.ts';
 
@@ -73,6 +74,7 @@ class Stage {
       finger = null;
       p.stuck = type === 'pointerup' && fits(p);
       if (!p.stuck) p.to(home.x, home.y, true);
+      sound(p.stuck ? 'snap' : 'wrong');
       moved();
     });
   }
@@ -95,6 +97,7 @@ class Stage {
     const stamp = this.put([['M-150-52Q0-64 150-52Q158 0 150 52Q0 64-150 52Q-158 0-150-52Z', GREEN]], WIDE / 2, TALL / 2, '', 1, 7);
     this.write('Done!', 0, 2, 64, stamp.el, PAPER);
     land(stamp);
+    sound('done');
     this.finish();
   }
 }
@@ -102,7 +105,10 @@ class Stage {
 const mix = <T>(list: readonly T[]) => [...list].map((v) => [Math.random(), v] as const).sort((a, b) => a[0] - b[0]).map(([, v]) => v);
 const near = (p: { x: number; y: number }, x: number, y: number, d: number) => Math.hypot(p.x - x, p.y - y) < d;
 /** Both start from where the piece already is, so it wiggles or lands in place. */
-const shake = (p: Piece) => void p.el.animate([0, 8, -8, 0].map((turn) => ({ transform: `${p.el.style.transform} rotate(${turn}deg)` })), 260);
+const shake = (p: Piece) => {
+  sound('wrong');
+  p.el.animate([0, 8, -8, 0].map((turn) => ({ transform: `${p.el.style.transform} rotate(${turn}deg)` })), 260);
+};
 const land = (p: Piece) => void p.el.animate([{ transform: `${p.el.style.transform} scale(1.7) rotate(-9deg)`, opacity: 0 }, { transform: p.el.style.transform, opacity: 1 }], { duration: 160, easing: 'ease-in' });
 
 /** Pairs are told apart by a sign as well as a color. */
@@ -191,7 +197,7 @@ const GAMES: Record<JobType, { help: string[]; play: ((s: Stage) => void)[] }> =
     help: ['Swipe round and round the key, clockwise.'],
     play: [(s) => {
       const cx = WIDE / 2, cy = 236, goal = Math.PI * 10;
-      const robot = s.put([
+      s.put([
         [box(-5, -206, 10, 34), INK], [circle(0, -208, 11), RED], [box(-66, -176, 132, 84), YELLOW], [box(-122, -84, 244, 236), '#ee7d2b'], [box(-168, -60, 40, 130) + box(128, -60, 40, 130), STEEL],
         [box(-90, 152, 60, 40) + box(30, 152, 60, 40), STEEL],
       ], cx, cy);
@@ -214,12 +220,11 @@ const GAMES: Record<JobType, { help: string[]; play: ((s: Stage) => void)[] }> =
         const a = angle(e), by = Math.atan2(Math.sin(a - last), Math.cos(a - last));
         last = a;
         if (by <= 0) return; // the key only goes one way
+        if (Math.floor((turned + by) * 1.3) > Math.floor(turned * 1.3)) sound('tick');
         turned += by;
         key.style.transform = `rotate(${turned}rad)`;
         ring.style.strokeDashoffset = String(length * Math.max(0, 1 - turned / goal));
-        if (turned < goal) return;
-        shake(robot);
-        s.done();
+        if (turned >= goal) s.done();
       });
       for (const type of ['pointerup', 'pointercancel'] as const) s.el.addEventListener(type, (e) => { if (e.pointerId === finger) finger = null; });
     }],
@@ -271,6 +276,7 @@ const GAMES: Record<JobType, { help: string[]; play: ((s: Stage) => void)[] }> =
         next.el.style.transition = 'transform .28s cubic-bezier(.5, 0, .9, .6)';
         next.el.style.transform = good ? `translate(${next.x}px, ${y}px)` : `translate(${next.x + (next.x > under ? 90 : -90)}px, ${TALL + 90}px) rotate(${next.x > under ? 80 : -80}deg)`;
         setTimeout(() => {
+          sound(good ? 'snap' : 'wrong');
           if (good) {
             under = next.x;
             if (++stacked === 4) return s.done();
@@ -324,6 +330,7 @@ const GAMES: Record<JobType, { help: string[]; play: ((s: Stage) => void)[] }> =
           const stamp = s.put([[circle(0, 0, 50), RED], [circle(0, 0, 41), PAPER], ['M-26 0L-17-10L-6 3L18-22L28-13L-5 21Z', RED]], card.x, card.y, '', 1, 0);
           stamp.el.style.pointerEvents = 'none';
           land(stamp);
+          sound('snap');
           if (++next > 8) s.done();
         });
       });
@@ -343,6 +350,7 @@ const GAMES: Record<JobType, { help: string[]; play: ((s: Stage) => void)[] }> =
           if (part.stuck || !s.open) return;
           if (parts !== WHEEL) return void shake(part);
           part.stuck = true;
+          sound('snap');
           part.to(crate.x - 60 + packed * 40, crate.y - 44, true);
           if (++packed === 4) setTimeout(() => s.done(), 250);
         });
@@ -398,6 +406,7 @@ export function openBreaker() {
     knob.el.addEventListener('pointerdown', () => {
       if (knob.stuck || !s.open) return;
       knob.stuck = true;
+      sound('snap');
       knob.to(x, 164, true);
       lamp.el.lastElementChild!.setAttribute('fill', '#8fe07f');
       if (switches.every((k) => k.stuck)) s.done();
@@ -417,6 +426,7 @@ export function openValve(index: number) {
     finger = e.pointerId;
     wheel.el.setPointerCapture(finger);
     send('valve', index);
+    sound('tick');
     wheel.el.style.transition = 'transform .3s';
     wheel.el.style.transform += ' rotate(40deg)';
   });

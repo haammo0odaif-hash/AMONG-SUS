@@ -1,10 +1,12 @@
-import { BUZZER_RANGE, REPORT_RANGE, USE_RANGE, WRAP_RANGE } from '../shared/constants.ts';
-import { dist, HALLS, JOBS, ROOM_IDS, roomAt, ROOMS, type StationId, STATIONS, TUNNELS, VALVES } from '../shared/map.ts';
+import { BUZZER_RANGE, COLORS, REPORT_RANGE, USE_RANGE, WRAP_RANGE } from '../shared/constants.ts';
+import { dist, HALLS, JOBS, type Rect, ROOM_IDS, roomAt, ROOMS, type StationId, STATIONS, TUNNELS, VALVES } from '../shared/map.ts';
 import type { View } from '../shared/types.ts';
-import { icon, type IconName } from './art.ts';
-import { closePopup, h, popup, sync } from './dom.ts';
+import { box, circle, icon, type IconName, INK, KRAFT, PAPER, RED, WOOD, YELLOW } from './art.ts';
+import { play } from './audio.ts';
+import { closePopup, h, popup, svg, sync } from './dom.ts';
 import { openBreaker, openJob, openValve } from './jobs.ts';
 import { openChat, unread } from './meeting.ts';
+import { menuButton, muteButton } from './menu.ts';
 import { me, net, send, serverNow, type Seen } from './net.ts';
 
 /** Where the player is steering, each axis from -1 to 1. */
@@ -133,8 +135,43 @@ function drawJobs(v: View) {
   ]);
 }
 
+// ---- The map: small in the corner, large after a tap ----
+/** The machines this player should go to: their own jobs, and whatever is broken. */
+export function needed(v: View): { jobs: StationId[]; broken: StationId[] } {
+  return {
+    jobs: v.phase !== 'play' || v.me.out ? [] : v.me.jobs.flatMap((job) => job.at.slice(job.step, job.step + 1)),
+    broken: v.sabotage?.kind === 'power' ? ['breaker'] : v.sabotage?.kind === 'boiler' ? VALVES : [],
+  };
+}
+
+const tiles = (list: Rect[]) => list.map(([x0, y0, x1, y1]) => box(x0, y0, x1 - x0 + 1, y1 - y0 + 1)).join('');
+function floorPlan(names: boolean) {
+  const rooms = ROOM_IDS.map((id) => ({ name: ROOMS[id].name, rect: ROOMS[id].rect as Rect })), r = names ? 0.8 : 1.3;
+  const floor = `<path d="${tiles([...HALLS.map((hall) => hall.rect), ...ROOM_IDS.flatMap((id) => ROOMS[id].doors as Rect[])])}" fill="#ecd2a4"/><path d="${tiles(rooms.map((q) => q.rect))}" fill="${KRAFT}"/>`;
+  const labels = rooms.map(({ name, rect: [x0, y0, x1, y1] }) => name.split(' ').map((word, i) => `<text x="${(x0 + x1 + 1) / 2}" y="${(y0 + y1 + 1) / 2 - 0.2 + i * 1.7}">${word}</text>`).join('')).join('');
+  const el = svg(`<g stroke="${WOOD}" stroke-width=".8" stroke-linejoin="round">${floor}</g>${floor}${names ? `<g fill="${INK}" font-size="1.6" font-weight="900" text-anchor="middle">${labels}</g>` : ''}<g></g><circle r="${r * 1.35}" stroke="${PAPER}" stroke-width=".6"/>`, '0 0 60 40', 'plan');
+  const you = el.lastElementChild!, marks = you.previousElementSibling!;
+  let drawn = '';
+  return {
+    el,
+    update(v: View, at: { x: number; y: number }) {
+      const { jobs, broken } = needed(v), dots = (ids: StationId[], size: number) => ids.map((id) => circle(STATIONS[id].x, STATIONS[id].y, size)).join('');
+      const shut = v.sabotage?.kind === 'shutters' ? tiles([ROOMS[v.sabotage.room].rect as Rect]) : '';
+      const look = `<path d="${shut}" fill="${RED}" opacity=".6"/><g stroke="${INK}" stroke-width=".35"><path d="${dots(jobs, r)}" fill="${YELLOW}"/><path class="broken" d="${dots(broken, r * 1.4)}" fill="${RED}"/></g>`;
+      if (look !== drawn) marks.innerHTML = drawn = look; // our own shapes only
+      you.setAttribute('fill', COLORS[v.players.find((p) => p.id === v.you)!.color].hex);
+      you.setAttribute('transform', `translate(${at.x.toFixed(1)} ${at.y.toFixed(1)})`);
+    },
+  };
+}
+const smallMap = floorPlan(false), largeMap = floorPlan(true);
+const corner = h('div', { className: 'corner' },
+  h('button', { className: 'card map', 'aria-label': 'Open the map', onclick: () => popup('Factory map', [largeMap.el, h('p', { className: 'legend' }, h('i', { className: 'job' }), 'your jobs', h('i', { className: 'fault' }), 'broken, needs fixing')]) }, smallMap.el),
+  muteButton(), menuButton());
+
 // ---- Sabotage alert ----
 const alarm = h('div', { className: 'card alarm', role: 'alert', hidden: true });
+let sirenAt = 0;
 
 function drawAlarm(v: View) {
   const s = v.phase === 'play' ? v.sabotage : null, left = s && 'endsAt' in s ? Math.max(0, Math.ceil((s.endsAt - serverNow()) / 1000)) : 0;
@@ -147,6 +184,10 @@ function drawAlarm(v: View) {
   const close = document.querySelector('dialog header .round'), place = close?.parentElement ?? hud;
   if (alarm.parentElement !== place) place.insertBefore(alarm, close);
   if (!s) return;
+  if (s.kind !== 'shutters' && performance.now() > sirenAt) {
+    play('siren', s.kind === 'boiler' ? 1 : 0.5);
+    sirenAt = performance.now() + (s.kind === 'power' ? 5000 : left > 15 ? 1600 : 800);
+  }
   sync(alarm, [s, left], () => [icon(s.kind), h('div', {}, ...(
     s.kind === 'power' ? [h('b', {}, 'Power cut!'), h('span', { className: 'where' }, 'Reset the breaker in the Loading Dock.')]
       : s.kind === 'boiler' ? [h('b', {}, `Boiler overload! ${left}s`), h('span', { className: 'where' }, 'Two people must hold the valves in the Boiler Room. '), h('span', {}, `Held now: ${s.held.filter(Boolean).length} of 2.`)]
@@ -184,7 +225,7 @@ export function updateHud(v: View, seen: Seen) {
   drawJobs(v);
   drawAlarm(v);
   drawScreen(v);
-  jobList.hidden = v.me.watching !== null;
+  jobList.hidden = corner.hidden = v.me.watching !== null;
   use.set(alive, alive && !!usable(v));
   report.set(alive, [...seen.bodies.values()].some((at) => dist(me, at) <= REPORT_RANGE));
   wrap.set(saboteur, !!target, v.me.tapeAt);
@@ -193,6 +234,9 @@ export function updateHud(v: View, seen: Seen) {
 
   const living = [...seen.players.keys()].map((i) => v.players[i].id);
   if (v.me.out && !living.includes(watching.id)) watching.id = living[0] ?? '';
+  const at = v.me.out ? seen.players.get(v.players.findIndex((p) => p.id === watching.id)) ?? me : me;
+  smallMap.update(v, at);
+  if (largeMap.el.isConnected) largeMap.update(v, at);
   watchBar.hidden = !playing || !v.me.out;
   sync(watchBar, [watching.id, living, v.me.out, unread(v)], () => [
     h('button', { className: 'round', 'aria-label': 'Watch the previous player', onclick: () => watchNext(-1, living) }, '‹'),
@@ -203,4 +247,4 @@ export function updateHud(v: View, seen: Seen) {
   ]);
 }
 
-export const hud = h('div', { className: 'hud', hidden: true }, zone, progress, alarm, jobList, screen, actions, watchBar);
+export const hud = h('div', { className: 'hud', hidden: true }, zone, progress, alarm, jobList, corner, screen, actions, watchBar);

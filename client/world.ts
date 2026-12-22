@@ -1,10 +1,11 @@
 import * as Phaser from 'phaser';
-import { blocksSight, H, HALLS, type Rect, ROOMS, type StationId, VALVES, W } from '../shared/map.ts';
+import { blocksSight, dist, H, HALLS, type Rect, ROOMS, type StationId, W } from '../shared/map.ts';
 import { ray, sightOf } from '../shared/move.ts';
 import type { PublicPlayer, View } from '../shared/types.ts';
 import { box, circle, ICONS, INK, PAPER, type Part, paste, shade, SHOE, STEEL, worker, wrappedWorker, YELLOW } from './art.ts';
+import { play } from './audio.ts';
 import { popupOpen } from './dom.ts';
-import { stick, updateHud, watching } from './hud.ts';
+import { needed, stick, updateHud, watching } from './hud.ts';
 import { FONT, grain, paintMap, stationSpot, TILE, WALL_TOP } from './mapart.ts';
 import { me, net, sealed, visible, walk } from './net.ts';
 
@@ -32,8 +33,9 @@ class Doll {
     this.box = scene.add.container(0, 0, [shadow, ...this.feet, this.body, this.label]).setVisible(false);
   }
 
-  /** Moves to (x, y) in tiles. The legs swing by how far it really went. */
+  /** Moves to (x, y) in tiles. The legs swing by how far it really went. Returns true when a foot comes down. */
   place(x: number, y: number, dt: number) {
+    const strides = Math.floor(this.stride / (Math.PI * 2));
     const moved = this.shown ? Math.hypot(x - this.x, y - this.y) : 0;
     const walking = moved > 0.002 && moved < 1;
     if (walking) {
@@ -49,6 +51,7 @@ class Doll {
     this.y = y;
     this.shown = true;
     this.box.setPosition(x * TILE, y * TILE + 14).setDepth(100 + y).setVisible(true).setAlpha(Math.min(1, this.box.alpha + dt / 120));
+    return Math.floor(this.stride / (Math.PI * 2)) > strides;
   }
 
   hide() {
@@ -67,6 +70,8 @@ class World extends Phaser.Scene {
   private cornersFor: unknown = 0;
   private range = BIG;
   private closing = false; // the shutters were down in the last frame
+  private outFor = 0; // milliseconds since this player was wrapped or removed
+  private cast = '';
 
   create() {
     this.canvas('card', 128, 128, (ctx) => {
@@ -135,21 +140,27 @@ class World extends Phaser.Scene {
 
   update(_time: number, delta: number) {
     const v = net.view, dt = Math.min(delta, 100);
-    if (!v || v.phase === 'lobby') return this.clear();
+    if (!v || v.phase === 'lobby') return;
+    // A locked iPad can sleep through the lobby, so a new round is recognised by who is in it and how they look.
+    const cast = JSON.stringify([v.players.map((p) => [p.id, p.color, p.hat]), v.me.mates]);
+    if (cast !== this.cast) this.clear();
+    this.cast = cast;
     walk(dt, stick, v.phase === 'play' && !popupOpen());
     const seen = visible(), { players, bodies } = seen, hall = v.me.watching === null ? null : HALLS[v.me.watching].rect;
     v.players.forEach((p, i) => this.bundle(p, bodies.get(i)));
+    // Someone who was just wrapped sees it happen before they start watching the others.
+    this.outFor = v.me.out ? this.outFor + dt : 0;
+    const eye = v.me.out && this.outFor > 2000 ? this.dolls.get(watching.id) ?? me : me;
     v.players.forEach((p, i) => {
       const at = p.id !== v.you ? players.get(i) : v.me.out || hall ? undefined : me, doll = this.dollFor(p, v);
-      if (at) doll.place(at.x, at.y, dt);
-      else doll.hide();
+      if (!at) doll.hide();
+      else if (doll.place(at.x, at.y, dt) && !hall) play('step', Math.max(0, 1 - dist(at, eye) / 9) * (at === me ? 0.35 : 0.6));
     });
     updateHud(v, seen);
-    const trouble: StationId[] = v.sabotage?.kind === 'power' ? ['breaker'] : v.sabotage?.kind === 'boiler' ? VALVES : [];
-    this.mark(v.phase === 'play' && !hall ? [...v.me.jobs.flatMap((job) => job.at.slice(job.step, job.step + 1)), ...trouble] : []);
+    this.mark(hall ? [] : Object.values(needed(v)).flat());
     this.shut(dt);
     if (hall) return this.film(hall);
-    const eye = v.me.out ? this.dolls.get(watching.id) ?? me : me, alive = v.phase === 'play' && !v.me.out;
+    const alive = v.phase === 'play' && !v.me.out;
     this.look(eye.x, eye.y, v);
     const range = alive ? sightOf(v.me.role, v.settings, v.sabotage) : BIG;
     this.range = Math.abs(range - this.range) > 20 ? range : this.range + (range - this.range) * (1 - Math.exp(-dt / 250));
@@ -214,13 +225,12 @@ class World extends Phaser.Scene {
     });
   }
 
-  /** Forgets the last round's players; looks can change in the lobby. */
+  /** Forgets the last round's players. */
   private clear() {
     for (const doll of this.dolls.values()) doll.box.destroy();
     for (const image of this.bundles.values()) image.destroy();
     this.dolls.clear();
     this.bundles.clear();
-    this.mark([]);
   }
 
   /** Points the camera. The zoom depends on settings only, so it never hints at anyone's role. */
@@ -287,6 +297,10 @@ export function startWorld(parent: HTMLElement) {
     banner: false,
     scene: World,
   });
+  // Phaser redraws everything once the graphics come back. If they don't, a fresh page gets the seat back.
+  game.canvas.addEventListener('webglcontextlost', () => setTimeout(() => {
+    if ((game.renderer as Phaser.Renderer.WebGL.WebGLRenderer).gl.isContextLost()) location.reload();
+  }, 6000));
   new ResizeObserver(() => {
     const { dpr, w, h } = size();
     game.scale.setZoom(1 / dpr);

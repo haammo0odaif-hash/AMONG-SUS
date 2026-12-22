@@ -1,27 +1,39 @@
 import qrcode from 'qrcode-generator';
-import { COLORS, HATS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTINGS } from '../shared/constants.ts';
-import type { Settings, View } from '../shared/types.ts';
+import { COLORS, HATS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX } from '../shared/constants.ts';
+import type { View } from '../shared/types.ts';
 import { avatar, hatIcon, icon } from './art.ts';
-import { closePopup, h, popup, svg, sync } from './dom.ts';
+import { play, wakeSound } from './audio.ts';
+import { closePopup, h, svg, sync } from './dom.ts';
 import { hud, letGo } from './hud.ts';
 import { FONT, grain } from './mapart.ts';
 import { drawChat, drawMeeting, drawResult, meeting, result } from './meeting.ts';
+import { drawSettings, muteButton, openSettings } from './menu.ts';
 import { enter, hasSeat, leaveRoom, net, resume, send } from './net.ts';
+import { scene, title } from './title.ts';
 
 const ui = document.getElementById('ui')!;
 document.documentElement.style.setProperty('--grain', `url(${grain().toDataURL()})`);
 document.documentElement.style.setProperty('--font', FONT);
 
 // ---- Title ----
-const letters = (text: string) => h('span', { className: 'letters', 'aria-hidden': 'true' }, ...[...text].map((c) => h('i', {}, c)));
-const title = h('section', { className: 'screen title', onclick: tapToPlay },
-  h('h1', { 'aria-label': 'Night Shift Sabotage' }, letters('NIGHT SHIFT'), letters('SABOTAGE')),
-  h('button', { className: 'big' }, 'Tap to Play'));
 let tapped = false;
+title.addEventListener('click', tapToPlay);
 function tapToPlay() {
   tapped = true;
+  void stayAwake();
   render();
 }
+// The first tap starts the sound. Later ones wake it up again after a lock or a phone call.
+for (const type of ['pointerup', 'touchend', 'click']) document.addEventListener(type, wakeSound, true);
+
+/** Keeps the screen on, where the iPad allows it. The system drops this whenever the page is hidden. */
+async function stayAwake() {
+  await navigator.wakeLock?.request('screen').catch(() => {}); // refused on low battery, which is fine
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (tapped || net.view)) void stayAwake(); });
+
+// Safari zooms on a pinch even where CSS forbids it, and a long press opens menus.
+for (const type of ['gesturestart', 'contextmenu']) document.addEventListener(type, (e) => e.preventDefault());
 
 // ---- Create or join ----
 const LOOK = 'night-shift-look';
@@ -81,7 +93,7 @@ function drawLobby(v: View) {
   sync(lobbyTop, v.code, () => [
     h('button', { className: 'small', onclick: leaveRoom }, 'Leave'),
     h('div', { className: 'card ticket' }, h('div', {}, h('small', {}, 'Room code'), h('strong', { className: 'code' }, v.code), h('small', {}, 'or scan with the iPad camera')), qr(`${location.origin}/?room=${v.code}`)),
-    h('button', { className: 'small', onclick: openSettings }, 'Settings'),
+    h('div', {}, muteButton(), h('button', { className: 'small', onclick: openSettings }, 'Settings')),
   ]);
   sync(roster, [v.players, v.host, v.you], () => Array.from({ length: MAX_PLAYERS }, (_, i) => {
     const p = v.players[i];
@@ -113,24 +125,6 @@ function wear(color: number, hat: number) {
   send('look', [color, hat]);
 }
 
-// ---- Settings ----
-const rows = h('div', { className: 'settings' });
-function openSettings() {
-  popup('Settings', [rows]);
-}
-function drawSettings(v: View) {
-  const host = v.host === v.you && v.phase === 'lobby';
-  sync(rows, [v.settings, host], () => [
-    !host && h('p', { className: 'note' }, 'Only the host can change these, in the lobby.'),
-    ...(Object.keys(SETTINGS) as (keyof Settings)[]).map((key) => {
-      const s = SETTINGS[key], value = v.settings[key];
-      const text = key === 'reveal' ? (value ? 'On' : 'Off') : key === 'saboteurs' && !value ? 'Auto' : `${value}${s.unit}`;
-      const change = (by: number, sign: string, name: string) => h('button', { className: 'round', 'aria-label': `${name} ${s.label}`, disabled: !host || value + by < s.min || value + by > s.max, onclick: () => send('setting', [key, value + by]) }, sign);
-      return h('div', { className: 'setting' }, h('span', {}, s.label), change(-s.step, '−', 'Lower'), h('output', {}, text), change(s.step, '+', 'Raise'));
-    }),
-  ]);
-}
-
 // ---- Role reveal ----
 const reveal = h('section', { className: 'screen cover reveal' });
 function drawReveal(v: View) {
@@ -143,12 +137,13 @@ function drawReveal(v: View) {
 }
 
 // ---- The end of a round ----
+const won = (v: View) => v.over!.cast.find((c) => c.name === v.players.find((p) => p.id === v.you)!.name)?.role === v.over!.winner;
 const ending = h('section', { className: 'screen ending' });
 function drawEnding(v: View) {
-  const { winner, why, cast } = v.over!, mine = cast.find((c) => c.name === v.players.find((p) => p.id === v.you)!.name)?.role;
+  const { winner, why, cast } = v.over!;
   sync(ending, v.over, () => [
     h('h1', {}, winner === 'worker' ? 'Workers win!' : 'Saboteurs win!'),
-    h('p', { className: 'note' }, h('b', {}, mine === winner ? 'You won. ' : 'You lost. '), why),
+    h('p', { className: 'note' }, h('b', {}, won(v) ? 'You won. ' : 'You lost. '), why),
     h('div', { className: 'row' }, ...(['saboteur', 'worker'] as const).map((role) => {
       const team = cast.filter((c) => c.role === role);
       return h('div', { className: 'card' }, h('h2', {}, role === 'worker' ? 'Workers' : team.length > 1 ? 'Saboteurs' : 'Saboteur'),
@@ -160,9 +155,9 @@ function drawEnding(v: View) {
 
 // ---- Reconnecting and rotating ----
 const away = h('section', { className: 'screen cover away', role: 'status' }, h('div', { className: 'card' }, h('h2', {}, 'Reconnecting…'), h('p', {}, 'Your spot is saved for 30 seconds.')));
-const rotate = h('section', { className: 'screen cover rotate' }, h('div', { className: 'card' }, h('h2', {}, 'Turn your iPad sideways')));
+const rotate = h('section', { className: 'screen cover rotate' }, h('div', { className: 'card' }, icon('turn'), h('h2', {}, 'Turn your iPad sideways')));
 
-ui.append(title, join, lobby, hud, reveal, meeting, result, ending, away, rotate);
+ui.append(scene, title, join, lobby, hud, reveal, meeting, result, ending, away, rotate);
 
 // The on-screen keyboard covers the page instead of shrinking it, so the screens are lifted above it.
 const area = window.visualViewport!, root = document.documentElement;
@@ -175,12 +170,32 @@ function lift() {
 area.addEventListener('resize', lift);
 area.addEventListener('scroll', lift);
 
+/** Plays what just happened. Everyone hears the same, whatever their role: players sit side by side. */
+function hear(v: View, before: View | null) {
+  if (!before) return;
+  if (v.over && !before.over) return play(won(v) ? 'win' : 'lose');
+  if (v.phase !== before.phase) {
+    if (v.phase === 'reveal') play('reveal');
+    if (v.phase === 'discuss') play('bell');
+    if (v.phase === 'vote') play('vote');
+    if (v.phase === 'result') play(v.verdict!.removed ? 'removed' : 'nobody');
+    return;
+  }
+  const now = v.sabotage?.kind, was = before.sabotage?.kind;
+  if (now === was) return;
+  if (now === 'shutters' || was === 'shutters') play('shutter');
+  else if (now === 'power') play('powerDown');
+  else if (was) play('powerUp');
+}
+
+let heard: View | null = null;
 let world: Promise<void> | undefined;
 let moment = ''; // popups close when the phase changes, or when this player is out
 function render() {
   const v = net.view, playing = !!v && v.phase !== 'lobby';
   title.hidden = !!v || tapped || net.resuming;
   join.hidden = !!v || !tapped || net.resuming;
+  scene.hidden = !!v;
   lobby.hidden = !v || playing || !!v.over;
   ending.hidden = !v?.over;
   hud.hidden = !playing;
@@ -192,13 +207,15 @@ function render() {
     fail(net.message);
     net.message = '';
   }
+  if (v) hear(v, heard);
+  heard = v;
   if (!v) return closePopup();
   if (v.phase + v.me.out !== moment) {
     moment = v.phase + v.me.out;
     closePopup();
     letGo();
   }
-  world ??= import('./world.ts').then((m) => m.startWorld(document.getElementById('world')!));
+  world ??= import('./world.ts').then((m) => m.startWorld(document.getElementById('world')!)).catch(() => { world = undefined; }); // tried again on the next change
   saved.name = v.players.find((p) => p.id === v.you)!.name;
   localStorage.setItem(LOOK, JSON.stringify(saved));
   if (v.over) drawEnding(v);

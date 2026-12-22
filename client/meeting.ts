@@ -2,6 +2,7 @@ import { CHAT_MAX, PHRASES } from '../shared/constants.ts';
 import type { Out, View } from '../shared/types.ts';
 import { avatar, hatIcon, icon } from './art.ts';
 import { h, popup, sync } from './dom.ts';
+import { menuButton, muteButton } from './menu.ts';
 import { net, send, serverNow } from './net.ts';
 
 const STAMP: Record<Out, string> = { wrapped: 'Wrapped', removed: 'Removed', left: 'Left' };
@@ -29,7 +30,7 @@ export function drawChat(v: View) {
   if (!chat.isConnected) return;
   const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
   read = JSON.stringify(v.chat.at(-1) ?? '');
-  sync(log, [v.chat, v.phase], () => (v.chat.length ? v.chat.map(({ from, text, out }) => {
+  sync(log, [v.chat, v.phase, v.me.out], () => (v.chat.length ? v.chat.map(({ from, text, out }) => {
     const p = v.players.find((q) => q.id === from)!;
     return h('p', { className: `${from === v.you ? 'mine' : ''}${out ? ' ghost' : ''}` },
       hatIcon(p.color, p.hat), h('b', { dir: 'auto' }, p.name), out && h('small', {}, 'out'), h('span', { dir: 'auto' }, text));
@@ -47,7 +48,7 @@ export function openChat() {
 const head = h('div', { className: 'called' }), clock = h('strong', { className: 'clock', role: 'timer' });
 const people = h('div', { className: 'people' }), foot = h('footer', {}), side = h('div', { className: 'card' });
 export const meeting = h('section', { className: 'screen meeting', hidden: true },
-  h('header', {}, head, h('div', { className: 'card time' }, clock)), h('div', { className: 'row' }, h('div', { className: 'left' }, people, foot), side));
+  h('header', {}, head, muteButton(), menuButton(), h('div', { className: 'card time' }, clock)), h('div', { className: 'row' }, h('div', { className: 'left' }, people, foot), side));
 let choice = '';
 
 export function drawMeeting(v: View) {
@@ -100,7 +101,7 @@ export const result = h('section', { className: 'screen cover result', hidden: t
 export function drawResult(v: View) {
   const { removed, role, counts } = v.verdict!, who = v.players.find((p) => p.id === removed);
   sync(result, v.verdict, () => [h('div', { className: 'card' },
-    who && avatar(who.color, who.hat, 'avatar sent-off'),
+    who && h('div', { className: 'way-out' }, avatar(who.color, who.hat)),
     h('h2', {}, ...(who ? [nameOf(v, who.id), ' was removed'] : ['Nobody was removed'])),
     h('p', {}, who ? role && (role === 'saboteur' ? 'They were a saboteur!' : 'They were an honest worker.')
       : !counts.length ? 'Nobody voted.' : counts[0][0] === 'skip' ? 'Most people skipped.' : 'The vote was a tie.'),
