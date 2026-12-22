@@ -9,6 +9,7 @@ import { FONT, grain } from './mapart.ts';
 import { drawChat, drawMeeting, drawResult, meeting, result } from './meeting.ts';
 import { drawSettings, muteButton, openSettings } from './menu.ts';
 import { enter, hasSeat, lastRoom, leaveRoom, net, resume, send } from './net.ts';
+import { local } from './storage.ts';
 import { scene, title } from './title.ts';
 
 const ui = document.getElementById('ui')!;
@@ -42,7 +43,7 @@ document.addEventListener('touchstart', (e) => {
 
 // ---- Create or join ----
 const LOOK = 'night-shift-look';
-const saved = JSON.parse(localStorage.getItem(LOOK) ?? '{}') as { name?: string; color?: number; hat?: number };
+const saved = JSON.parse(local.getItem(LOOK) ?? '{}') as { name?: string; color?: number; hat?: number };
 const linked = (new URLSearchParams(location.search).get('room') ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
 const nameBox = h('input', { type: 'text', maxLength: NAME_MAX, placeholder: 'Nickname', value: saved.name ?? '', autocomplete: 'off', autocapitalize: 'words', spellcheck: false, dir: 'auto', 'aria-label': 'Nickname' });
 const codeBox = h('input', { type: 'text', maxLength: 4, placeholder: 'CODE', value: linked, className: 'code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, 'aria-label': 'Room code', oninput: () => { codeBox.value = codeBox.value.toUpperCase().replace(/[^A-Z]/g, ''); } });
@@ -126,7 +127,7 @@ function drawLobby(v: View) {
 
 function wear(color: number, hat: number) {
   Object.assign(saved, { color, hat });
-  localStorage.setItem(LOOK, JSON.stringify(saved));
+  local.setItem(LOOK, JSON.stringify(saved));
   send('look', [color, hat]);
 }
 
@@ -223,7 +224,7 @@ function render() {
   }
   world ??= import('./world.ts').then((m) => m.startWorld(document.getElementById('world')!)).catch(() => { world = undefined; }); // tried again on the next change
   saved.name = v.players.find((p) => p.id === v.you)!.name;
-  localStorage.setItem(LOOK, JSON.stringify(saved));
+  local.setItem(LOOK, JSON.stringify(saved));
   if (v.over) drawEnding(v);
   else if (!playing) drawLobby(v);
   else if (v.phase === 'reveal') drawReveal(v);

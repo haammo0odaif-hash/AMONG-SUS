@@ -3,6 +3,7 @@ import { KICKED, MOVED, RECONNECT_TIME, TICK } from '../shared/constants.ts';
 import type { RoomId } from '../shared/map.ts';
 import { step } from '../shared/move.ts';
 import type { Snap, View } from '../shared/types.ts';
+import { local, session } from './storage.ts';
 
 /** `key` is this player's private ticket: joining again with it returns the same seat. */
 interface Seat { code: string; key: string; name: string; color: number; hat: number; lost?: number }
@@ -13,7 +14,7 @@ const SEAT = 'night-shift-seat';
 const NOT_FOUND = 522, REFUSED = 400;
 
 // iPadOS can kill a Home Screen app while the iPad is locked, and session storage goes with it.
-const store = (navigator as { standalone?: boolean }).standalone ? localStorage : sessionStorage;
+const store = (navigator as { standalone?: boolean }).standalone ? local : session;
 const client = new Client();
 let room: Room | undefined;
 let seat: Seat | null = JSON.parse(store.getItem(SEAT) ?? 'null');
@@ -55,7 +56,7 @@ async function connect(to: Seat, ms: number) {
   seat = { code: r.roomId, key, name, color, hat };
   store.setItem(SEAT, JSON.stringify(seat));
   heard = performance.now();
-  offset = -Infinity;
+  if (!net.resuming) offset = -Infinity; // after a reconnect the room's clock has simply run on
   snaps = [];
   pending = [];
   r.onMessage('view', ([now, view]: [number, View]) => {
@@ -91,7 +92,10 @@ export async function resume() {
       return net.onView();
     } catch (e) {
       const { code, message } = e as { code?: number; message: string };
-      if (code === NOT_FOUND) return quit('That room has closed.');
+      if (code === NOT_FOUND) {
+        seat = null; // nothing to come back to
+        return quit('That room has closed.');
+      }
       if (code === REFUSED) return quit(message);
       if (Date.now() - seat.lost > (RECONNECT_TIME + 10) * 1000) return quit('Could not reconnect. Check your Wi-Fi and join again.');
       if (message === 'hung' && ++hung === 2) return location.reload(); // a fresh page can connect when this one can't

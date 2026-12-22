@@ -58,7 +58,7 @@ let open: { el: HTMLDialogElement; onClose?: () => void } | null = null;
 /** Shows one paper card over everything else, replacing any other. */
 export function popup(title: string, body: Child[], onClose?: () => void, className = '') {
   closePopup();
-  const el = h('dialog', { className: `card ${className}`, 'aria-label': title },
+  const el = h('dialog', { className: `card ${className}`, 'aria-label': title, tabIndex: -1 },
     h('header', {}, h('h2', {}, title), h('button', { className: 'round', 'aria-label': 'Close', onclick: closePopup }, '×')),
     ...body);
   el.addEventListener('cancel', (e) => {
@@ -68,6 +68,7 @@ export function popup(title: string, body: Child[], onClose?: () => void, classN
   open = { el, onClose };
   document.getElementById('ui')!.append(el);
   el.showModal();
+  el.focus(); // or the close button would get it, with a ring around it
   return el;
 }
 

@@ -92,7 +92,7 @@ input.code { text-align: center; }
 .swatch:disabled { opacity: .22; }
 .swatch.on { background: var(--kraft); box-shadow: inset 0 0 0 4px var(--teal); }
 
-dialog { position: absolute; margin: auto; border: 0; max-width: calc(100vw - 60px); max-height: calc(100dvh - 40px); overflow: hidden; touch-action: none; color: inherit; }
+dialog { position: absolute; margin: auto; border: 0; max-width: calc(100vw - 60px); max-height: calc(100dvh - 40px); overflow: hidden; touch-action: none; color: inherit; outline: 0; }
 dialog.card { padding: 16px 22px 20px; }
 dialog::backdrop { background: rgba(26, 15, 28, .62); }
 dialog header { display: flex; align-items: center; justify-content: space-between; gap: 40px; margin-bottom: 12px; }

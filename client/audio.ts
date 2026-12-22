@@ -1,7 +1,9 @@
+import { local } from './storage.ts';
+
 /** Every sound is made here from tones and puffs of noise, so there is nothing to download. */
 const MUTED = 'night-shift-muted';
 let ctx: AudioContext | undefined, out: GainNode, hiss: AudioBuffer;
-let muted = localStorage.getItem(MUTED) === 'yes';
+let muted = local.getItem(MUTED) === 'yes';
 let loud = 1; // volume of the sound being put together
 
 /** Browsers only start sound from inside a tap, and an iPad stops it again when it is locked. */
@@ -82,6 +84,6 @@ export function play(name: keyof typeof SOUNDS, volume = 1) {
 export const isMuted = () => muted;
 export function setMuted(on: boolean) {
   muted = on;
-  localStorage.setItem(MUTED, on ? 'yes' : 'no');
+  local.setItem(MUTED, on ? 'yes' : 'no');
   if (out) out.gain.value = on ? 0 : 0.8;
 }
