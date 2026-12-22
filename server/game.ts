@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { COLORS, HATS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, RECONNECT_TIME, SETTINGS, TICK } from '../shared/constants.ts';
 import { seat } from '../shared/map.ts';
-import { step } from '../shared/move.ts';
+import { canSee, sightOf, step } from '../shared/move.ts';
 import type { Phase, Settings, Snap, View } from '../shared/types.ts';
 
 const BURST = 10; // movement steps a player may catch up on after a network hiccup
@@ -159,9 +159,9 @@ export class Game {
 
   /** Positions for one player, sent every tick. */
   snapFor(v: Player): Snap {
-    const p: number[] = [];
+    const p: number[] = [], range = sightOf('worker', this.settings, null);
     this.players.forEach((o, i) => {
-      if (o !== v) p.push(i, Math.round(o.x * 100), Math.round(o.y * 100));
+      if (o !== v && !o.gone && (this.phase !== 'play' || canSee(v, o, range))) p.push(i, Math.round(o.x * 100), Math.round(o.y * 100));
     });
     return { t: Math.round(this.now), ack: v.ack, x: v.x, y: v.y, p, b: [] };
   }
