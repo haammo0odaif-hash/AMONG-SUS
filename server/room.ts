@@ -12,7 +12,7 @@ export class NightShift extends Room {
   autoDispose = false; // seats outlive sockets, so tick() closes the room once nobody is coming back
   maxMessagesPerSecond = 300; // normal play sends about 35, and a stalled connection delivers late ones together
   game!: Game;
-  private links = new Map<string, { client: Client; sent: string }>();
+  private links = new Map<string, { client: Client; sent: string; at: number }>();
   private empty = 0;
 
   onCreate() {
@@ -29,15 +29,18 @@ export class NightShift extends Room {
   }
 
   onJoin(client: Client, options: unknown) {
+    const who = (options ?? {}) as Record<string, unknown>;
     let id: string;
     try {
-      id = this.game.join(options ?? {});
+      id = this.game.join(who);
     } catch (e) {
       throw new ServerError(400, (e as Error).message);
     }
-    const old = this.links.get(id);
+    const old = this.links.get(id), at = Number(who.at) || 0;
+    // While an iPad's Wi-Fi wakes up, attempts it has given up on can arrive after the one that worked.
+    if (old && at < old.at) throw new ServerError(400, 'A newer connection is open.');
     client.userData = id;
-    this.links.set(id, { client, sent: '' });
+    this.links.set(id, { client, sent: '', at });
     old?.client.leave(MOVED);
   }
 

@@ -297,10 +297,13 @@ export function startWorld(parent: HTMLElement) {
     banner: false,
     scene: World,
   });
-  // Phaser redraws everything once the graphics come back. If they don't, a fresh page gets the seat back.
-  game.canvas.addEventListener('webglcontextlost', () => setTimeout(() => {
-    if ((game.renderer as Phaser.Renderer.WebGL.WebGLRenderer).gl.isContextLost()) location.reload();
-  }, 6000));
+  // Phaser redraws everything once the graphics come back. If they don't, a fresh page gets the seat back, but only while online.
+  game.canvas.addEventListener('webglcontextlost', () => {
+    const check = setInterval(() => {
+      if (!(game.renderer as Phaser.Renderer.WebGL.WebGLRenderer).gl.isContextLost()) clearInterval(check);
+      else if (!net.resuming) location.reload();
+    }, 6000);
+  });
   new ResizeObserver(() => {
     const { dpr, w, h } = size();
     game.scale.setZoom(1 / dpr);

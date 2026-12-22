@@ -46,12 +46,13 @@ export class Tester {
   snap!: Snap;
   frames: string[] = [];
   closed = 0;
+  at = 0; // when this attempt to connect began
   key: string;
   constructor(key = Math.random().toString(36).slice(2).padEnd(16, 'x')) {
     this.key = key;
   }
   async enter(url: string, code: string, name: string, color = 0, hat = 0) {
-    const me = { key: this.key, name, color, hat }, client = new Client(url);
+    const me = { key: this.key, name, color, hat, at: this.at }, client = new Client(url);
     this.room = await (code ? client.joinById(code, me) : client.create('night', me));
     this.room.reconnection.enabled = false;
     this.closed = 0;

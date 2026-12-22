@@ -30,16 +30,21 @@ export const net = {
 /** Creates a room, or joins one by code. Fails with a message the player can read. */
 export async function enter(code: string, name: string, color: number, hat: number) {
   const key = seat && seat.code === code ? seat.key : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
-  try {
-    await connect({ code, key, name, color, hat }, 15_000);
-  } catch (e) {
-    const { code: why, message } = e as { code?: number; message: string };
-    throw new Error(why === NOT_FOUND ? 'No room has that code.' : why === REFUSED || why === 503 ? message : 'Could not reach the server. Check your Wi-Fi and try again.');
+  // A free server sleeps while nobody plays, and answers only after it woke up, about a minute later.
+  for (const began = performance.now(), tooLate = began + 75_000; ; ) {
+    try {
+      return await connect({ code, key, name, color, hat }, 75_000);
+    } catch (e) {
+      const { code: why, message } = e as { code?: number; message: string }, now = performance.now();
+      if (why === NOT_FOUND) throw new Error('No room has that code.');
+      if (why === REFUSED || why === 503) throw new Error(message);
+      if (now < began + 10_000 || now > tooLate) throw new Error('Could not reach the server. Check your Wi-Fi and try again.');
+    }
   }
 }
 
 async function connect(to: Seat, ms: number) {
-  const { code, key, name, color, hat } = to, me = { key, name, color, hat };
+  const { code, key, name, color, hat } = to, me = { key, name, color, hat, at: performance.timeOrigin + performance.now() };
   let late = false;
   const joining = (code ? client.joinById(code, me) : client.create('night', me)).then((r) => {
     if (late) r.leave(false);
@@ -98,11 +103,14 @@ export async function resume() {
       }
       if (code === REFUSED) return quit(message);
       if (Date.now() - seat.lost > (RECONNECT_TIME + 10) * 1000) return quit('Could not reconnect. Check your Wi-Fi and join again.');
-      if (message === 'hung' && ++hung === 2) return location.reload(); // a fresh page can connect when this one can't
+      if (message === 'hung' && ++hung >= 2 && await online()) return location.reload(); // a fresh page can connect when this one can't
       await new Promise((r) => setTimeout(r, 1000));
     }
   }
 }
+/** Asks the server itself: without a connection, a reload would end on Safari's error page. */
+const online = () => fetch('/', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(3000) }).then((r) => r.ok, () => false);
+
 export const hasSeat = () => !!store.getItem(SEAT);
 
 export function leaveRoom() {

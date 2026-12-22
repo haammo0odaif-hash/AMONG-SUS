@@ -70,11 +70,15 @@ async function go(code: string) {
   const busy = code ? joinButton : createButton, label = busy.textContent;
   busy.textContent = 'Connecting…';
   const pick = (n: number, last?: number) => last ?? Math.floor(Math.random() * n);
+  const slow = setTimeout(() => fail('No answer yet. A server that was asleep needs about a minute to wake up.'), 5000);
+  let problem = '';
   try {
     await enter(code, name, pick(COLORS.length, saved.color), pick(HATS.length, saved.hat));
   } catch (e) {
-    fail((e as Error).message);
+    problem = (e as Error).message;
   }
+  clearTimeout(slow);
+  fail(problem);
   busy.textContent = label;
   createButton.disabled = joinButton.disabled = false;
 }
@@ -195,7 +199,8 @@ function hear(v: View, before: View | null) {
 }
 
 let heard: View | null = null;
-let world: Promise<void> | undefined;
+const world = import('./world.ts'); // loads behind the title
+let drawn = false;
 let moment = ''; // popups close when the phase changes, or when this player is out
 function render() {
   const v = net.view, playing = !!v && v.phase !== 'lobby';
@@ -223,7 +228,10 @@ function render() {
     closePopup();
     letGo();
   }
-  world ??= import('./world.ts').then((m) => m.startWorld(document.getElementById('world')!)).catch(() => { world = undefined; }); // tried again on the next change
+  if (!drawn) {
+    drawn = true;
+    void world.then((m) => m.startWorld(document.getElementById('world')!), () => location.reload()); // an update removed the old file; the seat survives a reload
+  }
   saved.name = v.players.find((p) => p.id === v.you)!.name;
   local.setItem(LOOK, JSON.stringify(saved));
   if (v.over) drawEnding(v);

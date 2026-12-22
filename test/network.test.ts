@@ -75,6 +75,17 @@ test('a dropped player gets the same seat back, even while the old socket still 
   assert.equal(host.see('Bob')?.connected, true);
 });
 
+test('an attempt to reconnect that arrives late does not push out a newer one', async () => {
+  const [host, bob] = await four(), newer = new Tester(bob.key), late = new Tester(bob.key);
+  newer.at = 2;
+  late.at = 1;
+  await newer.enter(server.url, host.view.code, 'Bob');
+  await assert.rejects(late.enter(server.url, host.view.code, 'Bob'), (e: any) => e.code === 400);
+  newer.room.send('look', [8, 8]);
+  await until(() => host.see('Bob')?.hat === 8, 'the newer connection to still work');
+  assert.deepEqual([newer.closed, host.see('Bob')?.connected], [0, true]);
+});
+
 test('garbage messages are ignored', async () => {
   const [host, bob] = await four();
   for (const type of ['move', 'look', 'setting', 'kick', 'bot', 'start', 'wrap', 'job', 'jobDone', 'sabotage', 'fix', 'valve', 'watch', 'tunnel', 'again', 'report', 'buzz', 'vote', 'chat', 'nope', 42]) {
