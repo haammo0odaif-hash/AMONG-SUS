@@ -44,7 +44,7 @@ test('a kicked player is disconnected with their own close code', async () => {
 test('movement is synced, and flooding inputs does not make anyone faster', async () => {
   const [host, bob, cat] = await four();
   host.room.send('start');
-  await until(() => bob.snap && cat.snap, 'positions');
+  await until(() => bob.view.phase === 'play' && cat.view.phase === 'play', 'the role reveal to end', 7000);
   const from = { ...bob.snap }, began = Date.now();
   for (let i = 1; i <= 200; i++) bob.room.send('move', [i, 0, i % 2 ? 100 : 80]);
   await new Promise((r) => setTimeout(r, 500));

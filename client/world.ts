@@ -2,10 +2,10 @@ import * as Phaser from 'phaser';
 import { blocksSight, H, W } from '../shared/map.ts';
 import { ray, sightOf } from '../shared/move.ts';
 import type { PublicPlayer, View } from '../shared/types.ts';
-import { INK, PAPER, type Part, paste, SHOE, worker } from './art.ts';
+import { ICONS, INK, PAPER, type Part, paste, SHOE, worker, wrappedWorker } from './art.ts';
 import { popupOpen } from './dom.ts';
-import { stick } from './hud.ts';
-import { FONT, paintMap, TILE, WALL_TOP } from './mapart.ts';
+import { stick, updateHud, watching } from './hud.ts';
+import { FONT, grain, paintMap, TILE, WALL_TOP } from './mapart.ts';
 import { me, net, sealed, visible, walk } from './net.ts';
 
 const CHUNK = 20; // tiles per side of one map texture, small enough for every iPad's GPU
@@ -24,11 +24,11 @@ class Doll {
   stride = 0;
   shown = false;
 
-  constructor(scene: World, p: PublicPlayer) {
+  constructor(scene: World, p: PublicPlayer, labelColor: string) {
     const shadow = scene.add.image(0, 2, 'shadow').setAlpha(0.35);
     this.feet = [-1, 1].map((side) => scene.add.image(side * 13, 0, 'shoe').setScale(DOLL));
     this.body = scene.add.image(0, 4, scene.doll(`doll-${p.color}-${p.hat}`, worker(p.color, p.hat))).setOrigin(0.5, 268 / 292).setScale(DOLL);
-    this.label = scene.add.text(0, -168, p.name, { fontFamily: FONT, fontSize: '26px', fontStyle: '800', color: PAPER, stroke: INK, strokeThickness: 7 }).setOrigin(0.5);
+    this.label = scene.add.text(0, -168, p.name, { fontFamily: FONT, fontSize: '26px', fontStyle: '800', color: labelColor, stroke: INK, strokeThickness: 7 }).setOrigin(0.5);
     this.box = scene.add.container(0, 0, [shadow, ...this.feet, this.body, this.label]).setVisible(false);
   }
 
@@ -59,12 +59,19 @@ class Doll {
 
 class World extends Phaser.Scene {
   private dolls = new Map<string, Doll>();
+  private bundles = new Map<string, Phaser.GameObjects.Image>();
   private fog!: Phaser.GameObjects.Graphics;
   private corners: { x: number; y: number }[] = [];
   private cornersFor: unknown = 0;
   private range = BIG;
 
   create() {
+    this.canvas('card', 128, 128, (ctx) => {
+      ctx.fillStyle = WALL_TOP;
+      ctx.fillRect(0, 0, 128, 128);
+      ctx.drawImage(grain(), 0, 0);
+    });
+    this.add.tileSprite(-25 * TILE, -20 * TILE, (W + 50) * TILE, (H + 40) * TILE, 'card').setOrigin(0); // card beyond the edge of the map
     for (let cx = 0; cx < W; cx += CHUNK) for (let cy = 0; cy < H; cy += CHUNK) {
       const key = `map-${cx}-${cy}`, size = CHUNK * TILE, texture = this.textures.createCanvas(key, size, size)!;
       paintMap(texture.getContext(), cx * TILE, cy * TILE);
@@ -83,6 +90,11 @@ class World extends Phaser.Scene {
       ctx.translate(30, 22);
       ctx.scale(2, 2);
       paste(ctx, SHOE, 2.5);
+    });
+    this.canvas('tape', 88, 88, (ctx) => {
+      ctx.translate(44, 40);
+      ctx.scale(1.6, 1.6);
+      paste(ctx, ICONS.wrap, 2.5);
     });
     this.fog = this.add.graphics().setDepth(50);
     this.cameras.main.setBackgroundColor(WALL_TOP);
@@ -109,28 +121,53 @@ class World extends Phaser.Scene {
     const v = net.view, dt = Math.min(delta, 100);
     if (!v || v.phase === 'lobby') return this.clear();
     walk(dt, stick, v.phase === 'play' && !popupOpen());
-    const { players } = visible();
+    const seen = visible(), { players, bodies } = seen;
+    v.players.forEach((p, i) => this.bundle(p, bodies.get(i)));
     v.players.forEach((p, i) => {
-      const at = p.id === v.you ? me : players.get(i), doll = this.dollFor(p);
+      const at = p.id !== v.you ? players.get(i) : v.me.out ? undefined : me, doll = this.dollFor(p, v);
       if (at) doll.place(at.x, at.y, dt);
       else doll.hide();
     });
-    this.look(me.x, me.y, v);
-    const range = v.phase === 'play' ? sightOf('worker', v.settings, v.sabotage) : BIG;
+    updateHud(v, seen);
+    const eye = v.me.out ? this.dolls.get(watching.id) ?? me : me, alive = v.phase === 'play' && !v.me.out;
+    this.look(eye.x, eye.y, v);
+    const range = alive ? sightOf(v.me.role, v.settings, v.sabotage) : BIG;
     this.range = Math.abs(range - this.range) > 20 ? range : this.range + (range - this.range) * (1 - Math.exp(-dt / 250));
-    this.darken(me.x, me.y);
+    this.darken(eye.x, eye.y);
   }
 
-  private dollFor(p: PublicPlayer) {
+  private dollFor(p: PublicPlayer, v: View) {
     let doll = this.dolls.get(p.id);
-    if (!doll) this.dolls.set(p.id, (doll = new Doll(this, p)));
+    if (!doll) this.dolls.set(p.id, (doll = new Doll(this, p, v.me.mates.includes(p.id) ? '#ff8a75' : PAPER)));
     return doll;
+  }
+
+  /** Shows or hides a player's wrapped-up body, with a roll of tape circling it if we saw it happen. */
+  private bundle(p: PublicPlayer, at?: { x: number; y: number }) {
+    let image = this.bundles.get(p.id);
+    if (!at) return void image?.setVisible(false);
+    if (image?.visible) return;
+    if (!image) {
+      image = this.add.image(0, 0, this.doll(`wrapped-${p.color}-${p.hat}`, wrappedWorker(p.color, p.hat))).setOrigin(0.5, 268 / 292);
+      this.bundles.set(p.id, image);
+    }
+    const x = at.x * TILE, y = at.y * TILE + 16;
+    image.setPosition(x, y).setVisible(true).setDepth(99 + at.y).setScale(DOLL).setAngle(7);
+    if (!this.dolls.get(p.id)?.shown) return;
+    const tape = this.add.image(x, y, 'tape').setDepth(300), turn = { a: 0 };
+    this.tweens.add({ targets: image, angle: { from: -14, to: 7 }, scaleX: { from: DOLL * 0.75, to: DOLL }, duration: 700, ease: 'Bounce.Out' });
+    this.tweens.add({
+      targets: turn, a: Math.PI * 6, duration: 700, onComplete: () => tape.destroy(),
+      onUpdate: () => tape.setPosition(x + Math.cos(turn.a) * 62, y - 62 + Math.sin(turn.a) * 16 + turn.a * 2).setDepth(Math.sin(turn.a) > 0 ? 300 : 98),
+    });
   }
 
   /** Forgets the last round's players; looks can change in the lobby. */
   private clear() {
     for (const doll of this.dolls.values()) doll.box.destroy();
+    for (const image of this.bundles.values()) image.destroy();
     this.dolls.clear();
+    this.bundles.clear();
   }
 
   /** Points the camera. The zoom depends on settings only, so it never hints at anyone's role. */

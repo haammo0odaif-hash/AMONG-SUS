@@ -14,6 +14,14 @@ export async function startServer(): Promise<{ url: string; proc: ChildProcess }
   return { url: `http://localhost:${port}`, proc };
 }
 
+/** Runs the real server inside this process, so a test can stage a scene through the room's Game. */
+export async function hostServer() {
+  process.env.PORT = String(20000 + Math.floor(Math.random() * 20000));
+  await import('../server/index.ts');
+  const { matchMaker } = await import('@colyseus/core');
+  return { url: `http://localhost:${process.env.PORT}`, game: (code: string) => (matchMaker.getLocalRoomById(code) as unknown as { game: Game }).game };
+}
+
 export const until = async (check: () => unknown, what: string, ms = 5000) => {
   for (const end = Date.now() + ms; !check(); await new Promise((r) => setTimeout(r, 10))) {
     if (Date.now() > end) throw new Error(`Timed out waiting for: ${what}`);

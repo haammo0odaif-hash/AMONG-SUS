@@ -191,17 +191,20 @@ function onSnap(s: Snap) {
   }
 }
 
+type Spots = Map<number, { x: number; y: number }>;
+export interface Seen { players: Spots; bodies: Spots }
+
 const unpack = (flat: number[]) => {
-  const out = new Map<number, { x: number; y: number }>();
+  const out: Spots = new Map();
   for (let i = 0; i < flat.length; i += 3) out.set(flat[i], { x: flat[i + 1] / 100, y: flat[i + 2] / 100 });
   return out;
 };
 
 /** Players and wrapped workers this client may see right now, by roster index. */
-export function visible() {
+export function visible(): Seen {
   const t = serverNow() - DELAY;
   let i = snaps.length - 1;
-  if (i < 0) return { players: new Map<number, { x: number; y: number }>(), bodies: new Map<number, { x: number; y: number }>() };
+  if (i < 0) return { players: new Map(), bodies: new Map() };
   while (i > 0 && snaps[i - 1].t > t) i--;
   const next = snaps[i], last = snaps[i - 1] ?? next;
   const players = unpack(next.p), before = unpack(last.p);

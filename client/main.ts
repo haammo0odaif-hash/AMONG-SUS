@@ -99,7 +99,8 @@ function drawLobby(v: View) {
       className: `swatch${i === me.hat ? ' on' : ''}`, 'aria-label': name, 'aria-pressed': String(i === me.hat), disabled: taken('hat').includes(i), onclick: () => wear(me.color, i),
     }, hatIcon(me.color, i)))),
   ]);
-  sync(lobbyEnd, [host, missing, hostName], () => [
+  sync(lobbyEnd, [host, missing, hostName, v.players.length], () => [
+    host && h('button', { className: 'small', disabled: v.players.length >= MAX_PLAYERS, onclick: () => send('bot') }, 'Add a bot'),
     host ? h('button', { className: 'big', disabled: missing > 0, onclick: () => send('start') }, missing > 0 ? `Waiting for ${missing} more` : 'Start the shift')
       : h('p', { className: 'note' }, 'Waiting for ', h('b', { dir: 'auto' }, hostName), ' to start the shift'),
   ]);
@@ -129,11 +130,22 @@ function drawSettings(v: View) {
   ]);
 }
 
+// ---- Role reveal ----
+const reveal = h('section', { className: 'screen cover reveal' });
+function drawReveal(v: View) {
+  const me = v.players.find((p) => p.id === v.you)!, saboteur = v.me.role === 'saboteur';
+  const mates = v.players.filter((p) => v.me.mates.includes(p.id));
+  sync(reveal, [me, v.me.role, v.me.mates], () => [h('div', { className: 'card' }, // both roles get the same card, so a glance from the side gives nothing away
+    h('p', {}, 'Tonight you are a'), h('h2', {}, saboteur ? 'Saboteur' : 'Worker'),
+    h('div', { className: 'cast' }, ...[me, ...mates].map((p) => h('figure', {}, avatar(p.color, p.hat), h('figcaption', { dir: 'auto' }, p.name)))),
+    h('p', {}, saboteur ? `Wrap workers in tape and break machines. Don’t get caught.${mates.length ? ' You work together.' : ''}` : 'Finish the toy order, and find out who is ruining it.'))]);
+}
+
 // ---- Reconnecting and rotating ----
-const away = h('section', { className: 'screen cover', role: 'status' }, h('div', { className: 'card' }, h('h2', {}, 'Reconnecting…'), h('p', {}, 'Your spot is saved for 30 seconds.')));
+const away = h('section', { className: 'screen cover away', role: 'status' }, h('div', { className: 'card' }, h('h2', {}, 'Reconnecting…'), h('p', {}, 'Your spot is saved for 30 seconds.')));
 const rotate = h('section', { className: 'screen cover rotate' }, h('div', { className: 'card' }, h('h2', {}, 'Turn your iPad sideways')));
 
-ui.append(title, join, lobby, hud, away, rotate);
+ui.append(title, join, lobby, hud, reveal, away, rotate);
 
 let world: Promise<void> | undefined;
 let phase = '';
@@ -143,6 +155,7 @@ function render() {
   join.hidden = !!v || !tapped || net.resuming;
   lobby.hidden = !v || playing;
   hud.hidden = !playing;
+  reveal.hidden = v?.phase !== 'reveal';
   away.hidden = !net.resuming;
   if (net.message) {
     fail(net.message);
@@ -158,6 +171,7 @@ function render() {
   saved.name = v.players.find((p) => p.id === v.you)!.name;
   localStorage.setItem(LOOK, JSON.stringify(saved));
   if (!playing) drawLobby(v);
+  else if (v.phase === 'reveal') drawReveal(v);
   drawSettings(v);
 }
 net.onView = render;
