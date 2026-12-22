@@ -1,12 +1,15 @@
 import { randomInt } from 'node:crypto';
-import { COLORS, HATS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, RECONNECT_TIME, REVEAL_TIME, SETTINGS, TICK, WRAP_RANGE } from '../shared/constants.ts';
-import { dist, seat } from '../shared/map.ts';
+import {
+  BUZZER_RANGE, CHAT_MAX, COLORS, HATS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, RECONNECT_TIME, REPORT_RANGE, RESULT_TIME, REVEAL_TIME, SETTINGS, TICK, WRAP_RANGE,
+} from '../shared/constants.ts';
+import { dist, seat, STATIONS } from '../shared/map.ts';
 import { canSee, sightOf, step } from '../shared/move.ts';
-import type { Out, Phase, Role, Settings, Snap, View } from '../shared/types.ts';
+import type { ChatLine, Out, Phase, Role, Settings, Snap, View } from '../shared/types.ts';
 import { Bot } from './bots.ts';
 
 const BURST = 10; // movement steps a player may catch up on after a network hiccup
 const LAG = 0.5; // extra reach in tiles, because players act on what they saw a moment ago
+const CHAT_KEPT = 40; // lines each group of readers can scroll back through
 const BOT_NAMES = ['Bolt', 'Widget', 'Sprocket', 'Pickle', 'Noodle', 'Biscuit', 'Gizmo', 'Pepper', 'Tinker', 'Waffle', 'Button', 'Crumpet'];
 
 export interface Player {
@@ -15,11 +18,11 @@ export interface Player {
   x: number; y: number; inputs: number[][]; ack: number; budget: number;
   role: Role; out: Out | null;
   announced: boolean; // living players have been told this player is out
-  tapeAt: number;
+  tapeAt: number; buzzed: boolean; vote: string | null; chatAt: number;
 }
 
 /** What every player starts a round with. */
-const fresh = () => ({ inputs: [] as number[][], role: 'worker' as Role, out: null as Out | null, announced: false, tapeAt: 0 });
+const fresh = () => ({ inputs: [] as number[][], role: 'worker' as Role, out: null as Out | null, announced: false, tapeAt: 0, buzzed: false, vote: null as string | null, chatAt: 0 });
 
 const isInt = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
 
@@ -36,6 +39,9 @@ export class Game {
   host = '';
   players: Player[] = [];
   bodies: { id: string; x: number; y: number }[] = [];
+  meeting: { caller: string; body: string | null; news: string[] } | null = null;
+  verdict: ReturnType<typeof tally> | null = null;
+  chat: ChatLine[] = [];
   settings = Object.fromEntries(Object.entries(SETTINGS).map(([k, s]) => [k, s.def])) as unknown as Settings;
   private bots = new Map<string, Bot>();
   private count = 0;
@@ -150,7 +156,55 @@ export class Game {
         p.tapeAt = this.after(this.settings.tapeCooldown);
         return;
       }
+      case 'report': {
+        const body = active && this.bodies.find((b) => dist(p, b) <= REPORT_RANGE + LAG && canSee(p, b, REPORT_RANGE + LAG));
+        if (body) this.meet(p, body.id);
+        return;
+      }
+      case 'buzz':
+        if (!active || p.buzzed || dist(p, STATIONS.buzzer) > BUZZER_RANGE + LAG) return;
+        p.buzzed = true;
+        this.meet(p, null);
+        return;
+      case 'vote':
+        if (this.phase === 'vote' && !p.out && !p.vote && (data === 'skip' || this.players.some((q) => q.id === data && !q.out))) p.vote = data as string;
+        return;
+      case 'chat': {
+        const text = clean(data, CHAT_MAX), out = !!p.out;
+        // The living talk only in meetings; players who are out talk any time, to each other.
+        if (!text || lobby || this.now < p.chatAt || (!out && this.phase !== 'discuss' && this.phase !== 'vote')) return;
+        p.chatAt = this.after(0.8); // iPads wait a full second, but messages can arrive closer together
+        this.chat.push({ from: p.id, text, out });
+        if (this.chat.filter((line) => line.out === out).length > CHAT_KEPT) this.chat.splice(this.chat.findIndex((line) => line.out === out), 1);
+        return;
+      }
     }
+  }
+
+  private meet(caller: Player, body: string | null) {
+    const news = this.players.filter((p) => p.out && !p.announced), living = this.players.filter((p) => !p.out);
+    for (const p of news) p.announced = true;
+    for (const p of this.players) p.vote = null;
+    living.forEach((p, i) => Object.assign(p, seat(i, living.length)));
+    this.meeting = { caller: caller.id, body, news: news.map((p) => p.id) };
+    this.bodies = [];
+    this.chat = this.chat.filter((line) => line.out);
+    this.enter('discuss', this.settings.discussion);
+  }
+
+  private countVotes() {
+    // Someone may have left since: neither their own vote nor votes for them count.
+    this.verdict = tally(this.players.flatMap((p) => (p.vote && !p.out && !this.get(p.vote)?.out ? [p.vote] : [])));
+    const removed = this.get(this.verdict.removed ?? '');
+    if (removed) Object.assign(removed, { out: 'removed', announced: true });
+    this.enter('result', RESULT_TIME);
+  }
+
+  /** The current phase ran out of time. */
+  private next() {
+    if (this.phase === 'discuss') this.enter('vote', this.settings.voting);
+    else if (this.phase === 'vote') this.countVotes();
+    else this.play();
   }
 
   private after(seconds: number) {
@@ -169,11 +223,13 @@ export class Game {
     shuffle(this.players).forEach((p, i) => Object.assign(p, fresh(), { role: i < saboteurs ? 'saboteur' : 'worker' }));
     this.players.forEach((p, i) => Object.assign(p, seat(i, n)));
     this.bodies = [];
+    this.chat = [];
     this.enter('reveal', REVEAL_TIME);
   }
 
   /** Everyone walks again, with full cooldowns. */
   private play() {
+    this.meeting = this.verdict = null;
     this.enter('play', 0);
     for (const p of this.players) p.tapeAt = p.role === 'saboteur' ? this.after(this.settings.tapeCooldown) : 0;
   }
@@ -181,7 +237,8 @@ export class Game {
   tick(dt: number) {
     this.now += dt;
     for (const p of [...this.players]) if (!p.connected && !p.gone && this.now >= p.awayUntil) this.leave(p.id);
-    if (this.endsAt && this.now >= this.endsAt) this.play();
+    const voted = this.phase === 'vote' && this.players.every((p) => p.out || !p.connected || p.vote);
+    if (voted || (this.endsAt && this.now >= this.endsAt)) this.next();
     if (this.phase !== 'lobby') for (const p of this.players) this.bots.get(p.id)?.tick(this.viewFor(p), this.snapFor(p));
     for (const p of this.players) this.walk(p, dt);
   }
@@ -208,8 +265,11 @@ export class Game {
       me: {
         role: v.role, out: v.out,
         mates: saboteur ? this.players.filter((p) => p !== v && p.role === 'saboteur').map((p) => p.id) : [],
-        tapeAt: v.tapeAt,
+        tapeAt: v.tapeAt, buzzed: v.buzzed,
       },
+      meeting: this.meeting && { ...this.meeting, voted: this.phase === 'vote' ? this.players.filter((p) => p.vote).map((p) => p.id) : [] },
+      verdict: this.verdict && { ...this.verdict, role: this.settings.reveal ? this.get(this.verdict.removed ?? '')?.role ?? null : null },
+      chat: this.chat.filter((line) => !line.out || v.out),
     } as View;
   }
 
@@ -224,6 +284,17 @@ export class Game {
       b: pack(this.bodies.map(({ id, x, y }) => ({ x, y, i: this.players.findIndex((p) => p.id === id) }))),
     };
   }
+}
+
+/**
+ * Who the votes remove: whoever has the most, or nobody on a tie or when "skip" is on top.
+ * Counts are ordered by size, then name, so their order never hints at who voted for whom.
+ */
+export function tally(votes: string[]): { removed: string | null; counts: [string, number][] } {
+  const counts = new Map<string, number>();
+  for (const vote of votes) counts.set(vote, (counts.get(vote) ?? 0) + 1);
+  const ranked = [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)), [first, second] = ranked;
+  return { removed: first && first[0] !== 'skip' && first[1] !== second?.[1] ? first[0] : null, counts: ranked };
 }
 
 /** A fair shuffle nobody can predict from earlier results. */

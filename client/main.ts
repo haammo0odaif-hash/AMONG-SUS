@@ -5,6 +5,7 @@ import { avatar, hatIcon, icon } from './art.ts';
 import { closePopup, h, popup, svg, sync } from './dom.ts';
 import { hud, letGo } from './hud.ts';
 import { FONT, grain } from './mapart.ts';
+import { drawChat, drawMeeting, drawResult, meeting, result } from './meeting.ts';
 import { enter, hasSeat, leaveRoom, net, resume, send } from './net.ts';
 
 const ui = document.getElementById('ui')!;
@@ -145,7 +146,18 @@ function drawReveal(v: View) {
 const away = h('section', { className: 'screen cover away', role: 'status' }, h('div', { className: 'card' }, h('h2', {}, 'Reconnecting…'), h('p', {}, 'Your spot is saved for 30 seconds.')));
 const rotate = h('section', { className: 'screen cover rotate' }, h('div', { className: 'card' }, h('h2', {}, 'Turn your iPad sideways')));
 
-ui.append(title, join, lobby, hud, reveal, away, rotate);
+ui.append(title, join, lobby, hud, reveal, meeting, result, away, rotate);
+
+// The on-screen keyboard covers the page instead of shrinking it, so the screens are lifted above it.
+const area = window.visualViewport!, root = document.documentElement;
+function lift() {
+  const keyboard = Math.max(0, Math.round(root.clientHeight - area.height));
+  root.style.setProperty('--keyboard', `${keyboard}px`);
+  root.classList.toggle('typing', keyboard > 120);
+  scrollTo(0, 0);
+}
+area.addEventListener('resize', lift);
+area.addEventListener('scroll', lift);
 
 let world: Promise<void> | undefined;
 let phase = '';
@@ -156,6 +168,8 @@ function render() {
   lobby.hidden = !v || playing;
   hud.hidden = !playing;
   reveal.hidden = v?.phase !== 'reveal';
+  meeting.hidden = v?.phase !== 'discuss' && v?.phase !== 'vote';
+  result.hidden = v?.phase !== 'result';
   away.hidden = !net.resuming;
   if (net.message) {
     fail(net.message);
@@ -172,6 +186,9 @@ function render() {
   localStorage.setItem(LOOK, JSON.stringify(saved));
   if (!playing) drawLobby(v);
   else if (v.phase === 'reveal') drawReveal(v);
+  else if (v.phase === 'result') drawResult(v);
+  else if (v.phase !== 'play') drawMeeting(v);
+  else drawChat(v);
   drawSettings(v);
 }
 net.onView = render;

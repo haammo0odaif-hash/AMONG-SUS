@@ -73,7 +73,7 @@ export class NightShift extends Room {
         link.sent = text;
         link.client.send('view', [Math.round(game.now), view]);
       }
-      if (game.phase === 'play' || game.phase === 'reveal') link.client.send('snap', game.snapFor(p));
+      if (game.phase !== 'lobby') link.client.send('snap', game.snapFor(p));
     }
     this.empty = game.players.some((p) => !p.bot && !p.gone) ? 0 : this.empty + dt;
     if (this.empty > 20_000) this.disconnect();

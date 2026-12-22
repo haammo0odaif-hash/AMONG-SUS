@@ -1,9 +1,10 @@
-import { WRAP_RANGE } from '../shared/constants.ts';
-import { dist } from '../shared/map.ts';
+import { BUZZER_RANGE, REPORT_RANGE, WRAP_RANGE } from '../shared/constants.ts';
+import { dist, STATIONS } from '../shared/map.ts';
 import type { View } from '../shared/types.ts';
 import { icon, type IconName } from './art.ts';
-import { h, sync } from './dom.ts';
-import { me, send, serverNow, type Seen } from './net.ts';
+import { closePopup, h, popup, sync } from './dom.ts';
+import { openChat, unread } from './meeting.ts';
+import { me, net, send, serverNow, type Seen } from './net.ts';
 
 /** Where the player is steering, each axis from -1 to 1. */
 export const stick = { x: 0, y: 0 };
@@ -64,8 +65,23 @@ function action(name: string, picture: IconName, press: () => void) {
 }
 
 let target = '';
+const use = action('Use', 'use', () => usable()?.());
+const report = action('Report', 'report', () => send('report'));
 const wrap = action('Wrap', 'wrap', () => send('wrap', target));
-const actions = h('div', { className: 'actions' }, wrap.el);
+const actions = h('div', { className: 'actions' }, use.el, report.el, wrap.el);
+
+/** What the Use button would do right here, if anything. */
+function usable(): (() => void) | undefined {
+  if (dist(me, STATIONS.buzzer) <= BUZZER_RANGE) return openBuzzer;
+}
+
+function openBuzzer() {
+  const used = net.view!.me.buzzed;
+  popup('Staff meeting', [
+    h('button', { className: 'buzzer', 'aria-label': 'Press the buzzer', disabled: used, onclick: () => { closePopup(); send('buzz'); } }),
+    h('p', {}, used ? 'You already used the buzzer this round.' : 'Press to call everyone to the table. You can do this once per round.'),
+  ], undefined, 'buzzer-card');
+}
 
 // ---- Watching others once out ----
 export const watching = { id: '' };
@@ -81,16 +97,19 @@ export function updateHud(v: View, seen: Seen) {
   const near = [...seen.players].map(([i, at]) => ({ id: v.players[i].id, d: dist(me, at) }))
     .filter((o) => o.d <= WRAP_RANGE && !v.me.mates.includes(o.id)).sort((a, b) => a.d - b.d);
   target = saboteur && near.length ? near[0].id : '';
+  use.set(alive, !!usable());
+  report.set(alive, [...seen.bodies.values()].some((at) => dist(me, at) <= REPORT_RANGE));
   wrap.set(saboteur, !!target, v.me.tapeAt);
 
   const living = [...seen.players.keys()].map((i) => v.players[i].id);
   if (v.me.out && !living.includes(watching.id)) watching.id = living[0] ?? '';
-  watchBar.hidden = !playing || !v.me.out || !living.length;
-  sync(watchBar, [watching.id, living], () => [
+  watchBar.hidden = !playing || !v.me.out;
+  sync(watchBar, [watching.id, living, v.me.out, unread(v)], () => [
     h('button', { className: 'round', 'aria-label': 'Watch the previous player', onclick: () => watchNext(-1, living) }, '‹'),
     h('div', { className: 'card' }, h('small', {}, v.me.out === 'removed' ? 'You were removed. Watching' : v.me.out === 'wrapped' ? 'You were wrapped up! Watching' : 'Watching'),
       h('b', { dir: 'auto' }, v.players.find((p) => p.id === watching.id)?.name)),
     h('button', { className: 'round', 'aria-label': 'Watch the next player', onclick: () => watchNext(1, living) }, '›'),
+    h('button', { className: 'teal', onclick: openChat }, 'Chat', unread(v) && h('i', { className: 'dot', 'aria-label': 'new messages' })),
   ]);
 }
 

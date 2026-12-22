@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { Client, type Room } from '@colyseus/sdk';
 import { Game, type Player } from '../server/game.ts';
+import { REVEAL_TIME } from '../shared/constants.ts';
 import type { Snap, View } from '../shared/types.ts';
 
 /** Starts the real server in its own process and waits until it answers. */
@@ -69,4 +70,15 @@ export function lobby(n: number) {
 /** Lets game time pass in normal ticks. */
 export function run(game: Game, seconds: number) {
   for (let i = 0; i < Math.round(seconds * 30); i++) game.tick(1000 / 30);
+}
+
+/** Starts a round with player 0 as the only saboteur (and 1 too, if asked), everyone far apart. */
+export function round(n = 4, saboteurs = 1) {
+  const { game, p } = lobby(n);
+  game.handle(p[0].id, 'start', 0);
+  p.forEach((q, i) => (q.role = i < saboteurs ? 'saboteur' : 'worker'));
+  run(game, REVEAL_TIME + 0.1);
+  p.forEach((q, i) => Object.assign(q, { x: 18 + i * 3, y: i % 2 ? 11 : 28 }));
+  const near = (a: Player, b: Player, d = 0.9) => Object.assign(a, { x: b.x + d, y: b.y });
+  return { game, p, near };
 }

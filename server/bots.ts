@@ -1,4 +1,4 @@
-import { WRAP_RANGE } from '../shared/constants.ts';
+import { PHRASES, REPORT_RANGE, WRAP_RANGE } from '../shared/constants.ts';
 import { blocksWalk, dist, type RoomId, STATIONS, W } from '../shared/map.ts';
 import type { Snap, View } from '../shared/types.ts';
 
@@ -35,6 +35,10 @@ export class Bot {
   private path: Spot[] = [];
   private plan: { stay: number; until: number; start: () => void; done: () => void } | null = null;
   private thinkAt = 0;
+  private seen = new Map<string, Spot & { t: number }>(); // where it last saw each player
+  private suspect = '';
+  private sayAt = 0;
+  private voteAt = 0;
 
   constructor(act: (type: string, data?: unknown) => void) {
     this.act = act;
@@ -44,10 +48,13 @@ export class Bot {
     if (v.phase !== 'play' || v.me.out) {
       this.plan = null;
       this.path = [];
+      if (!v.me.out) this.meet(v, s);
       return;
     }
+    this.sayAt = this.voteAt = 0;
     if (s.t >= this.thinkAt) {
       this.thinkAt = s.t + between(150, 300);
+      this.watch(v, s);
       if (v.me.role === 'saboteur') this.hunt(v, s);
       if (!this.plan) this.nextJob(s);
     }
@@ -75,6 +82,31 @@ export class Bot {
       this.plan = null;
       plan.done();
     }
+  }
+
+  /** Remembers who is around, and goes to report any wrapped worker in sight. */
+  private watch(v: View, s: Snap) {
+    for (let i = 0; i < s.p.length; i += 3) this.seen.set(v.players[s.p[i]].id, { x: s.p[i + 1] / 100, y: s.p[i + 2] / 100, t: s.t });
+    if (!s.b.length || v.me.role === 'saboteur') return;
+    const body = { x: s.b[1] / 100, y: s.b[2] / 100 };
+    this.suspect = [...this.seen].find(([, at]) => s.t - at.t < 12_000 && dist(at, body) < 5)?.[0] ?? '';
+    if (dist(s, body) <= REPORT_RANGE) this.act('report');
+    else this.go(s, body);
+  }
+
+  /** Says a line or two, then votes: for a suspect, now and then for anyone, otherwise nobody. */
+  private meet(v: View, s: Snap) {
+    this.sayAt ||= s.t + between(2000, 12_000);
+    if (s.t > this.sayAt && v.phase === 'discuss') {
+      this.sayAt = s.t + between(12_000, 40_000);
+      this.act('chat', pick(PHRASES));
+    }
+    if (v.phase !== 'vote') return;
+    this.voteAt ||= s.t + between(1500, 9000);
+    if (s.t < this.voteAt || v.meeting!.voted.includes(v.you)) return;
+    const others = v.players.filter((p) => !p.out && p.id !== v.you && !v.me.mates.includes(p.id)).map((p) => p.id);
+    this.act('vote', others.includes(this.suspect) ? this.suspect : Math.random() < 0.3 ? pick(others) : 'skip');
+    this.suspect = '';
   }
 
   private nextJob(s: Snap) {

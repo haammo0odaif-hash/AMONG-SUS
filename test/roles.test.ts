@@ -1,20 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RECONNECT_TIME, REVEAL_TIME } from '../shared/constants.ts';
-import type { Player } from '../server/game.ts';
-import { lobby, run } from './helpers.ts';
-
-/** Starts a round with player 0 as the only saboteur (and 1 too, if asked), everyone far apart. */
-export function round(n = 4, saboteurs = 1) {
-  const { game, p } = lobby(n);
-  game.handle(p[0].id, 'start', 0);
-  p.forEach((q, i) => (q.role = i < saboteurs ? 'saboteur' : 'worker'));
-  run(game, REVEAL_TIME + 0.1);
-  assert.equal(game.phase, 'play');
-  p.forEach((q, i) => Object.assign(q, { x: 18 + i * 3, y: i % 2 ? 11 : 28 }));
-  const near = (a: Player, b: Player, d = 0.9) => Object.assign(a, { x: b.x + d, y: b.y });
-  return { game, p, near };
-}
+import { RECONNECT_TIME } from '../shared/constants.ts';
+import { lobby, round, run } from './helpers.ts';
 
 test('saboteurs: 1 for 4-6 players, 2 for 7-10, and never enough to win at once', () => {
   for (let n = 4; n <= 10; n++) for (const setting of [0, 1, 2]) {

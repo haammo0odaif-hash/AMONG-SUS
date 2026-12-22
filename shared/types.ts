@@ -40,6 +40,7 @@ export interface View {
   };
   meeting: { caller: string; body: string | null; news: string[]; voted: string[] } | null;
   verdict: { removed: string | null; role: Role | null; counts: [string, number][] } | null;
+  chat: ChatLine[];
   over: { winner: Role; why: string; roles: [string, Role][] } | null;
 }
 
