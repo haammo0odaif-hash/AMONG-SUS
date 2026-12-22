@@ -8,7 +8,7 @@ import { hud, letGo } from './hud.ts';
 import { FONT, grain } from './mapart.ts';
 import { drawChat, drawMeeting, drawResult, meeting, result } from './meeting.ts';
 import { drawSettings, muteButton, openSettings } from './menu.ts';
-import { enter, hasSeat, leaveRoom, net, resume, send } from './net.ts';
+import { enter, hasSeat, lastRoom, leaveRoom, net, resume, send } from './net.ts';
 import { scene, title } from './title.ts';
 
 const ui = document.getElementById('ui')!;
@@ -34,6 +34,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && (t
 
 // Safari zooms on a pinch even where CSS forbids it, and a long press opens menus.
 for (const type of ['gesturestart', 'contextmenu']) document.addEventListener(type, (e) => e.preventDefault());
+// A swipe that starts at the edge of the screen would leave the page, and the joystick is close to it.
+document.addEventListener('touchstart', (e) => {
+  const { clientX: x } = e.changedTouches[0];
+  if (Math.min(x, innerWidth - x) < 30 && !(e.target as Element).closest('button, input')) e.preventDefault();
+}, { passive: false });
 
 // ---- Create or join ----
 const LOOK = 'night-shift-look';
@@ -205,6 +210,7 @@ function render() {
   away.hidden = !net.resuming;
   if (net.message) {
     fail(net.message);
+    codeBox.value = lastRoom();
     net.message = '';
   }
   if (v) hear(v, heard);

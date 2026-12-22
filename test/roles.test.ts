@@ -113,7 +113,7 @@ test('reconnecting within 30 seconds keeps the role; later the player is out', (
   game.drop(p[1].id);
   run(game, RECONNECT_TIME + 1);
   assert.equal(p[1].out, 'left');
-  assert.throws(() => game.join({ key: p[1].key }), /running/);
+  assert.throws(() => game.join({ key: p[1].key }), /away too long/);
 });
 
 test('bots walk around, and a saboteur bot wraps people', () => {

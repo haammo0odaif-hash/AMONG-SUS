@@ -74,7 +74,7 @@ export class Game {
       back.connected = true;
       return back.id;
     }
-    if (this.phase !== 'lobby') throw new Error('A round is running. Try again when it ends.');
+    if (this.phase !== 'lobby') throw new Error(this.players.some((p) => p.key === who.key) ? 'You were away too long, so this round went on without you. Join again when it ends.' : 'A round is running. Try again when it ends.');
     if (this.players.length >= MAX_PLAYERS) throw new Error('This room is full.');
     const name = clean(who.name, NAME_MAX);
     if (!name) throw new Error('Pick a nickname first.');

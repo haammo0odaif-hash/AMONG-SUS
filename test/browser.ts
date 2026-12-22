@@ -5,8 +5,16 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 
 export const IPADS = { mini: [1133, 660], air11: [1194, 750], pro13: [1366, 940] } as const;
 
+const args = ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'];
+
 export async function openBrowser() {
-  return chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] });
+  return chromium.launch({ args });
+}
+
+/** A browser of its own that can be stopped dead, network included, which is what locking an iPad does to Safari. */
+export async function openLockable() {
+  const server = await chromium.launchServer({ args }), signal = (name: string) => process.kill(-server.process().pid, name);
+  return { browser: await chromium.connect(server.wsEndpoint()), lock: () => signal('SIGSTOP'), unlock: () => signal('SIGCONT') };
 }
 
 /**

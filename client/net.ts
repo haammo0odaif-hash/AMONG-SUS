@@ -106,6 +106,9 @@ export function leaveRoom() {
   quit();
 }
 
+/** The room this player was in last, so that coming back takes one tap. */
+export const lastRoom = () => seat?.code ?? '';
+
 function quit(message = '') {
   room = undefined;
   store.removeItem(SEAT);

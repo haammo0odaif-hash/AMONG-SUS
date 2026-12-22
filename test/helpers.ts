@@ -20,7 +20,17 @@ export async function hostServer() {
   process.env.PORT = String(20000 + Math.floor(Math.random() * 20000));
   await import('../server/index.ts');
   const { matchMaker } = await import('@colyseus/core');
-  return { url: `http://localhost:${process.env.PORT}`, game: (code: string) => (matchMaker.getLocalRoomById(code) as unknown as { game: Game }).game };
+  const room = (code: string) => matchMaker.getLocalRoomById(code) as unknown as { game: Game; maxMessagesPerSecond: number; tick(dt: number): void };
+  return {
+    url: `http://localhost:${process.env.PORT}`,
+    game: (code: string) => room(code).game,
+    /** Lets a room live through a tenth of a second right now, sending everything it normally would. */
+    async hurry(code: string) {
+      room(code).maxMessagesPerSecond = Infinity; // it counts real seconds
+      for (let i = 0; i < 3; i++) room(code).tick(1000 / 30);
+      await new Promise((r) => setImmediate(r));
+    },
+  };
 }
 
 export const until = async (check: () => unknown, what: string, ms = 5000) => {
