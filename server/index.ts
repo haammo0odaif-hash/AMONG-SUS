@@ -1,4 +1,4 @@
-import { Server } from '@colyseus/core';
+import { matchMaker, Server } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import express from 'express';
 import { NightShift } from './room.ts';
@@ -19,5 +19,6 @@ const server = new Server({
   },
 });
 server.define('night', NightShift);
+matchMaker.controller.exposedMethods = ['create', 'joinById']; // the others let a stranger into any open room
 await server.listen(port, '0.0.0.0');
 console.log(`Night Shift Sabotage is running on http://localhost:${port}`);

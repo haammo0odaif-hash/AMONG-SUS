@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { Client } from '@colyseus/sdk';
 import { KICKED, MOVED } from '../shared/constants.ts';
 import { startServer, Tester, until } from './helpers.ts';
 
@@ -32,6 +33,12 @@ test('joining errors are readable', async () => {
   await assert.rejects(new Tester().enter(server.url, 'ZZZZ', 'Eve'), (e: any) => e.code === 522);
   const host = await new Tester().enter(server.url, '', 'Ann');
   await assert.rejects(new Tester().enter(server.url, host.view.code, 'ann'), (e: any) => e.code === 400 && /taken/.test(e.message));
+});
+
+test('nobody gets into a room without its code', async () => {
+  await new Tester().enter(server.url, '', 'Ann');
+  const eve = { key: 'a-stranger-with-a-key', name: 'Eve' }, client = new Client(server.url);
+  for (const how of ['join', 'joinOrCreate'] as const) await assert.rejects(client[how]('night', eve), /invalid method/);
 });
 
 test('a kicked player is disconnected with their own close code', async () => {
