@@ -38,6 +38,9 @@ const isInt = (v: unknown, min: number, max: number): v is number => Number.isIn
 const clean = (text: unknown, max: number) =>
   typeof text === 'string' ? [...text.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069\s]+/gu, ' ').trim()].slice(0, max).join('').trim() : '';
 
+/** What a nickname looks like: differences in case or in invisible characters do not make it another one. */
+const look = (name: string) => name.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '').toLowerCase();
+
 /** All the rules of one room. Knows nothing about sockets, so tests can run it as fast as they like. */
 export class Game {
   code: string;
@@ -77,8 +80,8 @@ export class Game {
     if (this.phase !== 'lobby') throw new Error(this.players.some((p) => p.key === who.key) ? 'You were away too long, so this round went on without you. Join again when it ends.' : 'A round is running. Try again when it ends.');
     if (this.players.length >= MAX_PLAYERS) throw new Error('This room is full.');
     const name = clean(who.name, NAME_MAX);
-    if (!name) throw new Error('Pick a nickname first.');
-    if (this.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new Error('That nickname is taken in this room.');
+    if (!look(name)) throw new Error('Pick a nickname first.');
+    if (this.players.some((p) => look(p.name) === look(name))) throw new Error('That nickname is taken in this room.');
     return this.add(who.key, name, who.color, who.hat, false).id;
   }
 
@@ -157,7 +160,7 @@ export class Game {
         if (host && data !== id && typeof data === 'string') this.leave(data);
         return;
       case 'bot':
-        if (host && this.players.length < MAX_PLAYERS) this.add('', BOT_NAMES.find((n) => !this.players.some((q) => q.name === n))!, randomInt(COLORS.length), randomInt(HATS.length), true);
+        if (host && this.players.length < MAX_PLAYERS) this.add('', BOT_NAMES.find((n) => !this.players.some((q) => look(q.name) === look(n)))!, randomInt(COLORS.length), randomInt(HATS.length), true);
         return;
       case 'start':
         if (host && this.players.length >= MIN_PLAYERS) this.start();
@@ -289,19 +292,26 @@ export class Game {
     return this.phase === 'play' && job.step < job.at.length && (!!p.out || dist(p, STATIONS[job.at[job.step]]) <= USE_RANGE + LAG);
   }
 
-  /** Finished steps out of all steps. Saboteurs' jobs are fake, and work left by someone who is gone for good is forgiven. */
+  /** Steps finished, steps in the whole order, and steps somebody is still here to do. Saboteurs' jobs are fake and never count. */
   private work() {
-    const jobs = this.players.filter((p) => p.role === 'worker').flatMap((p) => p.jobs.map((j) => ({ done: j.step, all: p.gone ? j.step : j.at.length })));
-    return { done: jobs.reduce((sum, j) => sum + j.done, 0), all: jobs.reduce((sum, j) => sum + j.all, 0) };
+    let done = 0, all = 0, open = 0;
+    for (const p of this.players) {
+      for (const job of p.role === 'worker' ? p.jobs : []) {
+        done += job.step;
+        all += job.at.length;
+        if (!p.gone) open += job.at.length - job.step;
+      }
+    }
+    return { done, all, open };
   }
 
   /** Ends the round if somebody has won. */
   private checkWin() {
     if (this.phase === 'lobby') return;
-    const living = this.players.filter((p) => !p.out), saboteurs = living.filter((p) => p.role === 'saboteur').length, { done, all } = this.work();
+    const living = this.players.filter((p) => !p.out), saboteurs = living.filter((p) => p.role === 'saboteur').length, { done, all, open } = this.work();
     if (!saboteurs) this.end('worker', 'Every saboteur is gone.');
     else if (saboteurs >= living.length - saboteurs) this.end('saboteur', 'There are not enough workers left to stop them.');
-    else if (done >= all) this.end('worker', 'The whole toy order is finished.');
+    else if (!open) this.end('worker', done < all ? 'Everyone still here has finished their jobs.' : 'The whole toy order is finished.');
   }
 
   /** Everyone goes back to the lobby, where each player first sees how it ended. */
@@ -413,7 +423,7 @@ export class Game {
         id: p.id, name: p.name, color: p.color, hat: p.hat, bot: p.bot, connected: p.connected,
         out: p.announced || v.out || p === v ? p.out : null,
       })),
-      progress: all ? done / all : 0,
+      progress: all ? done / all : 0, // does not move when someone leaves: that would tell whether they were a worker
       sabotage: this.sabotage,
       me: {
         role: v.role, out: v.out, jobs: v.jobs,

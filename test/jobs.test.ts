@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Game, Player } from '../server/game.ts';
+import { MIN_JOB_TIME } from '../shared/constants.ts';
 import { JOBS, STATIONS } from '../shared/map.ts';
 import type { Job } from '../shared/types.ts';
 import { round, run } from './helpers.ts';
@@ -36,7 +37,7 @@ test('a job counts only when done at its machine, long enough, and only once', (
   work(game, p[1], 0);
   assert.equal(p[1].jobs[0].step, 0, 'wrong place');
   walkTo(p[1], 'heads1');
-  work(game, p[1], 0, 1);
+  work(game, p[1], 0, MIN_JOB_TIME - 0.1);
   assert.equal(p[1].jobs[0].step, 0, 'faster than anyone can be');
   game.handle(p[1].id, 'job', 0);
   run(game, 3);

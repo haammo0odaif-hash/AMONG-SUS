@@ -23,6 +23,16 @@ test('nicknames are cut to 12 characters and stripped of control characters', ()
   assert.equal(name('\u202eevil'), 'evil');
 });
 
+test('no two nicknames look the same, and none is invisible', () => {
+  const { game, p } = lobby(1);
+  const join = (name: string) => game.join({ key: 'the-second-player-key', name });
+  for (const same of ['p0', 'P\u200b0', 'P0\u2060', '\uff300']) assert.throws(() => join(same), /taken/, JSON.stringify(same));
+  for (const blank of ['\u200b', '\u3164', ' \u00ad ']) assert.throws(() => join(blank), /nickname first/, JSON.stringify(blank));
+  p[0].name = 'bolt';
+  for (let i = 0; i < 9; i++) game.handle(p[0].id, 'bot', 0);
+  assert.equal(new Set(game.players.map((q) => q.name.toLowerCase())).size, 10);
+});
+
 test('a room holds at most 10 players', () => {
   const { game } = lobby(10);
   assert.throws(() => game.join({ key: 'the-eleventh-player', name: 'Eleven' }), /full/);

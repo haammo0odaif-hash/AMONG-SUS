@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { route } from '../server/bots.ts';
 import type { Game } from '../server/game.ts';
+import { MIN_JOB_TIME } from '../shared/constants.ts';
 import { dist, STATIONS, VALVES } from '../shared/map.ts';
 import { IPADS, openIpad, openLockable } from './browser.ts';
 import { hostServer, until } from './helpers.ts';
@@ -80,7 +81,7 @@ async function work(ipad: Ipad, i: number) {
       await press(ipad, 'Use');
     }
     await ipad.page.waitForSelector('.stage');
-    await wait(2100); // the server does not believe anyone can finish faster
+    await wait(MIN_JOB_TIME * 1000 + 100); // the server does not believe anyone can finish faster
     await solve(ipad.page, ipad.touch, job.type, step);
     await until(() => job.step > step, `${ipad.name} to finish ${job.type}`);
     await ipad.page.waitForSelector('.stage', { state: 'detached' });
@@ -167,6 +168,7 @@ try {
     say('wrapped, reported, discussed and voted');
 
     const before = { ...me(locked) };
+    await locked.page.tap('[aria-label="Open the map"]');
     await Promise.all([
       (async () => {
         locked.lock();
@@ -177,6 +179,7 @@ try {
         const { id, role, x, y } = me(locked);
         assert.deepEqual([id, role, x, y], [before.id, before.role, before.x, before.y]);
         await locked.page.waitForSelector('.away', { state: 'hidden' });
+        assert.equal(await locked.page.locator('dialog').count(), 0, 'an open popup would have covered the reconnecting screen');
         say('an iPad locked for 10 seconds is back with its role, in its place');
         await work(locked, 2);
       })(),

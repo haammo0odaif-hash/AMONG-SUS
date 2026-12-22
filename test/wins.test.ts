@@ -53,6 +53,18 @@ test('the work of a worker who left for good is forgiven', () => {
   for (const q of p) q.jobs = [{ type: 'heads', at: ['heads1'], step: q === p[5] ? 0 : 1 }];
   game.leave(p[5].id);
   assert.equal(winner(game), 'worker');
+  assert.match(game.over!.why, /still here/, 'the bar was not full, so the ending explains it');
+});
+
+test('the progress bar does not tell whether a player who left was a worker', () => {
+  for (const who of [1, 2]) { // a saboteur, then a worker
+    const { game, p } = round(7, 2);
+    p[3].jobs[0].step = 1;
+    const before = game.viewFor(p[3]).progress;
+    game.leave(p[who].id);
+    assert.equal(game.phase, 'play');
+    assert.equal(game.viewFor(p[3]).progress, before);
+  }
 });
 
 test('workers win when the last saboteur is voted out, not before', () => {

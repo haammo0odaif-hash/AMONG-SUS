@@ -216,7 +216,8 @@ function render() {
   }
   if (v) hear(v, heard);
   heard = v;
-  if (!v) return closePopup();
+  if (!v || net.resuming) closePopup(); // it would cover the "Reconnecting" screen, and a job finished now would be lost
+  if (!v) return;
   if (v.phase + v.me.out !== moment) {
     moment = v.phase + v.me.out;
     closePopup();

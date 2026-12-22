@@ -17,7 +17,7 @@ export const SHUTTER_TIME = 10;
 export const REVEAL_TIME = 5;
 export const RESULT_TIME = 6;
 export const RECONNECT_TIME = 30;
-export const MIN_JOB_TIME = 2; // seconds; nobody finishes a mini-game faster by hand
+export const MIN_JOB_TIME = 1; // seconds; even with four fingers at once a mini-game takes longer
 
 export const MIN_PLAYERS = 4;
 export const MAX_PLAYERS = 10;
