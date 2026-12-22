@@ -88,7 +88,7 @@ Tests cannot replace real iPads for these:
 - Living players are not told who is wrapped until the next meeting. A meeting ends any sabotage and clears wrapped workers.
 - Cooldowns start full, also at the start of a round. The sabotage cooldown is shared by the saboteurs and starts when the sabotage ends.
 - Saboteurs' fake jobs can be played but never move the bar.
-- When a worker leaves for good, their unfinished jobs stop counting so that the others can still win. Attentive players will see the bar jump.
+- When a worker leaves for good, the others can win without their unfinished jobs. The bar does not move when that happens, because a jump would tell everyone that the player was a worker. So a round can end before the bar is full.
 - During a round nobody new can join. A player who was removed by the host can join again with the code.
 - Everyone hears the same sounds, and wraps and tunnels are silent, because players sit next to each other.
 - There is no bad-word filter in the chat.
