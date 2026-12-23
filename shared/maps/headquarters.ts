@@ -4,6 +4,7 @@ export const headquarters: MapDef = {
   name: 'Headquarters', theme: 'base', w: 58, h: 39,
   hull: [[1.4, -1], [56.6, -1], [58.4, 0.8], [58.4, 37.8], [56.6, 39.6], [1.4, 39.6], [-0.4, 37.8], [-0.4, 0.8]],
   decor: [['dome', 46, 5.2, 17, 13.4], ['vat', 3.4, 28, 3, 5], ['vat', 54.6, 34, 3, 5]],
+  floor: [],
   rooms: {
     laboratory: { name: 'Laboratory', rects: [[5, 3, 18, 10]], cut: [2, 0, 0, 0], doors: [[19, 5, 19, 7], [16, 11, 18, 11]] },
     greenhouse: { name: 'Greenhouse', rects: [[39, 2, 52, 10]], cut: [3, 3, 0, 0], doors: [[38, 5, 38, 7], [39, 11, 41, 11]] },

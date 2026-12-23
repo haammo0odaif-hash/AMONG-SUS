@@ -10,6 +10,7 @@ export const spaceship: MapDef = {
     ['nozzle', 2, 7.8, 5, 4], ['nozzle', 2, 31.2, 5, 4], ['nozzle', 62, 7.8, 5, 4], ['nozzle', 62, 31.2, 5, 4],
     ['tower', 15, 0, 3, 3], ['tower', 49, 0, 3, 3],
   ],
+  floor: [],
   rooms: {
     medbay: { name: 'Medbay', rects: [[6, 3, 17, 10]], cut: [2, 0, 0, 0], doors: [[18, 5, 18, 7], [11, 11, 13, 11]] },
     cafeteria: { name: 'Cafeteria', rects: [[24, 2, 39, 12]], cut: [3, 3, 3, 3], doors: [[23, 5, 23, 7], [40, 5, 40, 7], [30, 13, 33, 13]] },

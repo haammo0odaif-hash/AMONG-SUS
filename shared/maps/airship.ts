@@ -7,6 +7,7 @@ export const airship: MapDef = {
     ['cabin', 32, -0.6, 14, 4], ['cabin', 52, -0.4, 6, 3],
     ['pod', 65, 7.4, 7, 5], ['pod', 65.4, 19, 6, 4.4], ['pod', 62.6, 31, 9, 6], ['goldpod', 1.4, 31.4, 9, 6],
   ],
+  floor: [],
   rooms: {
     cockpit: { name: 'Cockpit', rects: [[2, 4, 11, 12]], cut: [3, 0, 0, 0], doors: [[12, 7, 12, 9], [7, 13, 9, 13]] },
     main: { name: 'Main Hall', rects: [[20, 3, 43, 12]], doors: [[19, 7, 19, 9], [44, 7, 44, 9], [30, 13, 33, 13]] },

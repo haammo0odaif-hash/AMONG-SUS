@@ -1,4 +1,4 @@
-import { corners, type Cut, inShape, kindOf, type Level, type Rect, type Spot } from '../shared/level.ts';
+import { corners, inShape, kindOf, type Level, type Rect, type Spot } from '../shared/level.ts';
 import { BLUE, box, circle, DARK, GOLD, GREEN, ICONS, type IconName, INK, ORANGE, oval, paint, type Part, PINK, RED, shade, SKY, SLIME, STEEL, WHITE, YELLOW } from './art.ts';
 
 export const TILE = 80; // world pixels per tile
@@ -39,13 +39,8 @@ const trace = (path: Path2D | Ctx, points: [number, number][]) => {
   points.forEach(([x, y], i) => (i ? path.lineTo(x * TILE, y * TILE) : path.moveTo(x * TILE, y * TILE)));
   path.closePath();
 };
-/** All floor of a level as one path. */
-const floorShape = once(({ def: { rooms, halls } }) => {
-  const path = new Path2D();
-  for (const { rect } of halls) trace(path, corners(rect));
-  for (const { rects, cut, doors } of Object.values(rooms)) for (const rect of [...rects, ...doors]) trace(path, corners(rect, rect === rects[0] ? cut : undefined));
-  return path;
-});
+/** The line around all floor, and the floor outside the rooms. */
+const floorShape = once((level) => { const { edge, halls } = level.draw(TILE); return { edge: new Path2D(edge), halls: new Path2D(halls) }; });
 /** The body of the map as one path. */
 const bodyShape = once(({ def: { hull, theme } }) => {
   const path = new Path2D(), n = hull.length, half = (i: number) => { const [ax, ay] = hull[i % n], [bx, by] = hull[(i + 1) % n]; return [((ax + bx) / 2) * TILE, ((ay + by) / 2) * TILE] as const; };
@@ -65,12 +60,11 @@ const yards = once((level) => {
 const steel = document.createElement('canvas'); // the plates of one piece of a map are painted here first
 
 // ---- Floors ----
-function floor(ctx: Ctx, rect: Rect, color: string, style: Style, view: Rect, cut?: Cut) {
+function floor(ctx: Ctx, rect: Rect, color: string, style: Style, view: Rect, shape?: Path2D) {
   const [x, y, w, h] = area(rect);
   ctx.save();
-  ctx.beginPath();
-  trace(ctx, corners(rect, cut));
-  ctx.clip();
+  if (!shape) (shape = new Path2D()).rect(x, y, w, h);
+  ctx.clip(shape);
   ctx.fillStyle = color;
   ctx.fillRect(x, y, w, h);
   const each = (sx: number, sy: number, draw: (px: number, py: number, col: number, row: number) => void) => {
@@ -312,11 +306,11 @@ export function paintDoor(ctx: Ctx, w: number, h: number) {
 
 /** Paints one square piece of a level. (ox, oy) is its top left corner in world pixels. */
 export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
-  const { width, height } = ctx.canvas, { def } = level, colors = THEMES[def.theme], shape = floorShape(level);
+  const { width, height } = ctx.canvas, { def } = level, colors = THEMES[def.theme], { edge, halls } = floorShape(level);
   const view: Rect = [ox, oy, ox + width, oy + height], shown = ([x, y, w, h]: readonly number[], margin = 90) => x + w + margin > ox && y + h + margin > oy && x - margin < ox + width && y - margin < oy + height;
   const isFloor = (x: number, y: number) => !level.blocksSight(x, y), isWall = (x: number, y: number) => level.blocksSight(x, y) && !level.slope(x, y);
   const [fx, fy, tx, ty] = [Math.floor(ox / TILE) - 1, Math.floor(oy / TILE) - 1, Math.ceil((ox + width) / TILE) + 1, Math.ceil((oy + height) / TILE) + 1];
-  const outline = (width: number, color: string, path = shape) => {
+  const outline = (width: number, color: string, path = edge) => {
     ctx.lineWidth = width * 2;
     ctx.strokeStyle = color;
     ctx.stroke(path);
@@ -340,8 +334,8 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
   steel.height = height;
   const plates = steel.getContext('2d')!;
   plates.translate(-ox, -oy);
-  plates.lineJoin = 'round';
-  for (const [grow, color] of [[6, INK], [0, shade(colors.hull, 0.3)], [-5, colors.hull]] as const) for (const [path, size] of [[body, 84], [shape, 82]] as const) { // two tiles of wall between rooms are all steel
+  plates.lineJoin = plates.lineCap = 'round';
+  for (const [grow, color] of [[6, INK], [0, shade(colors.hull, 0.3)], [-5, colors.hull]] as const) for (const [path, size] of [[body, 84], [edge, 82]] as const) { // two tiles of wall between rooms are all steel
     plates.lineWidth = (size + grow) * 2;
     plates.strokeStyle = color;
     plates.stroke(path);
@@ -371,22 +365,26 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
   for (const item of def.decor) if (!under(item[0]) && item[0] !== 'dome') ornament(ctx, level, item);
 
   // The tops of the walls, then the floor inside them
+  ctx.lineCap = 'round';
   outline(WALL + 6, INK);
   outline(WALL, shade(colors.wall, 0.35));
   outline(WALL - 7, colors.wall);
   outline(6, INK);
-  for (const { rect } of def.halls) if (shown(area(rect))) floor(ctx, rect, colors.hall, colors.style, view);
+  floor(ctx, [0, 0, level.w - 1, level.h - 1], colors.hall, colors.style, view, halls);
   for (const [id, room] of Object.entries(def.rooms)) {
     const [color, style] = id === 'main' ? { ship: ['#c3cade', 'tile'], base: ['#e7ebf5', 'tile'], snow: ['#dfe8f4', 'tile'], airship: ['#d0a064', 'plank'], lab: ['#b6b0dc', 'tile'] }[def.theme] as [string, Style] : FLOORS[id];
     for (const door of room.doors) if (shown(area(door))) floor(ctx, door, shade(colors.hall, -0.12), 'tile', view);
-    for (const rect of room.rects) if (shown(area(rect))) floor(ctx, rect, color, style, view, rect === room.rects[0] ? room.cut : undefined);
+    for (const [i, rect] of room.rects.entries()) if (shown(area(rect))) {
+      const path = new Path2D();
+      trace(path, corners(rect, i ? undefined : room.cut));
+      floor(ctx, rect, color, style, view, path);
+    }
   }
   extras(ctx, level);
 
   // Dashes along the hallways, and chevrons pointing into the rooms
   ctx.strokeStyle = 'rgba(47,107,255,.34)';
   ctx.lineWidth = 7;
-  ctx.lineCap = 'round';
   for (const { rect } of def.halls) {
     const [x, y, w, h] = area(rect);
     ctx.setLineDash([30, 34]);
@@ -421,11 +419,14 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
     wallFront(ctx, x * TILE, y * TILE, (end - x) * TILE, colors, x + y);
   }
 
-  // The same for slanted corners: a straight piece of wall, leaning to one side
-  for (const { rects: [[x0, y0, x1]], cut = [0, 0, 0, 0] } of Object.values(def.rooms)) for (const [x, y, size, lean] of [[x0, y0 + cut[0], cut[0], -1], [x1 + 1 - cut[1], y0, cut[1], 1]]) {
-    if (!size || !shown([x * TILE, (y0 - 1) * TILE, size * TILE, (size + 1) * TILE])) continue;
+  // The same for slanted walls: a straight piece of wall, leaning to one side
+  for (let y = fy - 9; y <= ty + 9; y++) for (let x = fx - 9; x < tx; x++) {
+    const wall = level.slope(x, y), lean = wall?.x ?? 0, same = (i: number) => { const next = level.slope(x + i, y + i * lean); return next?.y === -1 && next.x === lean; };
+    if (wall?.y !== -1 || same(-1)) continue; // only the left end of each run
+    let size = 1;
+    while (same(size)) size++;
     ctx.save();
-    ctx.transform(1, lean, 0, 1, x * TILE, y * TILE);
+    ctx.transform(1, lean, 0, 1, x * TILE, (y + +(lean < 0)) * TILE);
     const g = ctx.createLinearGradient(0, 0, 0, 38);
     g.addColorStop(0, 'rgba(8,12,44,.42)');
     g.addColorStop(1, 'rgba(8,12,44,0)');

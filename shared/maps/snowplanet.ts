@@ -11,6 +11,7 @@ export const snowplanet: MapDef = {
     ['boulder', 11, 0.8, 7, 4], ['boulder', 45.6, 0.6, 6, 3.6], ['boulder', 3.6, 37, 8, 5], ['boulder', 12.4, 40.6, 5, 3.4], ['boulder', 53, 37.4, 8, 5], ['boulder', 45.2, 41, 5, 3.4], ['boulder', -3, 23, 4, 3], ['boulder', 61, 23, 4, 3],
     ['dome', 29, 4, 13.6, 11],
   ],
+  floor: [],
   rooms: {
     dropship: { name: 'Dropship', rects: [[24, 1, 33, 8]], cut: [3, 3, 0, 0], doors: [[27, 9, 30, 9]] },
     laboratory: { name: 'Laboratory', rects: [[4, 6, 16, 14]], cut: [3, 0, 0, 0], doors: [[17, 10, 17, 12], [14, 15, 16, 15]] },

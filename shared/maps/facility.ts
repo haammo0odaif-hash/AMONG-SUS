@@ -6,6 +6,7 @@ export const facility: MapDef = {
   decor: [
     ['vat', 0.4, 1.4, 4, 5.4], ['vat', 57.6, 1.4, 4, 5.4], ['shards', -2.6, 18, 6, 6], ['shards', 60.6, 13, 6, 6], ['shards', 1, 40.6, 7, 6], ['vat', 59.4, 27, 4, 5.4], ['shards', 57.4, 41, 6, 6], ['vat', -1.6, 30, 4, 5.4],
   ],
+  floor: [],
   rooms: {
     labA: { name: 'Laboratory A', rects: [[5, 3, 18, 11]], cut: [3, 0, 0, 0], doors: [[19, 6, 19, 8], [16, 12, 18, 12]] },
     labB: { name: 'Laboratory B', rects: [[39, 3, 52, 11]], cut: [0, 3, 0, 0], doors: [[38, 6, 38, 8], [39, 12, 41, 12]] },

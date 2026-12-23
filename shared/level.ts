@@ -14,9 +14,11 @@ export interface MapDef {
   hull: [x: number, y: number][];
   /** Things to look at, on the body or around it, where nobody can walk. Placed by their middle. */
   decor: [kind: string, x: number, y: number, w: number, h: number][];
+  /** Open floor that flows around the rooms. Every room cuts its own wall out of it, one tile thick. */
+  floor: [rect: Rect, cut?: Cut][];
   /** A room can be made of several rectangles, and the first one can have slanted corners. A door between two rooms is listed in both. */
   rooms: Record<string, { name: string; rects: Rect[]; cut?: Cut; doors: Rect[] }>;
-  /** Hallways, which are also what the security cameras can watch. */
+  /** Parts of the floor outside the rooms that have a name. They are what the security cameras can watch. */
   halls: { name: string; rect: Rect }[];
   /** Furniture. It blocks walking, but not sight. */
   props: [kind: string, ...rect: Rect][];
@@ -35,6 +37,14 @@ const FREE = 0, BLOCK = 1, WALL = 2, SLANTED = 3; // SLANTED and up: half wall, 
 /** Where the wall is in a slanted tile: -1 is left or up, 1 is right or down. In the order of `Cut`. */
 const CORNERS: Spot[] = [{ x: -1, y: -1 }, { x: 1, y: -1 }, { x: 1, y: 1 }, { x: -1, y: 1 }];
 
+/** What a tile of a rectangle with cut corners is: WALL where the corner is missing, SLANTED and its number along the cut, or FREE. */
+function part(x: number, y: number, [x0, y0, x1, y1]: Rect, cut: Cut = [0, 0, 0, 0]) {
+  for (const [i, corner] of CORNERS.entries()) {
+    const missing = cut[i] - 1 - (corner.x < 0 ? x - x0 : x1 - x) - (corner.y < 0 ? y - y0 : y1 - y);
+    if (missing >= 0) return missing ? WALL : SLANTED + i;
+  }
+  return FREE;
+}
 /** The corner points of a rectangle with its corners cut off, clockwise from the top left. */
 export function corners([x0, y0, x1, y1]: Rect, [a, b, c, d]: Cut = [0, 0, 0, 0]): [number, number][] {
   const r = x1 + 1, u = y1 + 1;
@@ -68,12 +78,13 @@ export class Level {
     const middle = ([x, y]: [number, number]) => ({ x: x + 0.5, y: y + 0.5 });
     this.stations = Object.fromEntries(Object.entries(def.stations).map(([id, at]) => [id, middle(at)]));
     this.vents = def.vents.flatMap((list, net) => list.map((at) => ({ ...middle(at), net })));
-    for (const hall of def.halls) this.paint(hall.rect, FREE);
-    this.roomIds.forEach((id, i) => {
-      const { rects, cut } = def.rooms[id];
-      for (const rect of rects) this.paint(rect, FREE);
-      cut?.forEach((size, corner) => this.slant(rects[0], corner, size));
-      for (const door of def.rooms[id].doors) this.paint(door, FREE, 1 << i);
+    for (const hall of def.halls) this.open(hall.rect);
+    for (const [rect, cut] of def.floor) this.open(rect, cut);
+    const rooms = Object.values(def.rooms);
+    for (const { rects, cut } of rooms) rects.forEach((rect, i) => this.enclose(rect, i ? undefined : cut));
+    rooms.forEach(({ rects, cut, doors }, n) => {
+      rects.forEach((rect, i) => this.open(rect, i ? undefined : cut));
+      for (const door of doors) this.paint(door, FREE, 1 << n);
     });
     for (const [, ...rect] of def.props) this.paint(rect, BLOCK);
   }
@@ -85,10 +96,19 @@ export class Level {
     }
   }
 
-  /** Cuts a corner off: a triangle of wall, with half tiles along its edge. */
-  private slant([x0, y0, x1, y1]: Rect, corner: number, size: number) {
-    const { x, y } = CORNERS[corner];
-    for (let j = 0; j < size; j++) for (let i = 0; i < size - j; i++) this.grid[(y < 0 ? y0 + j : y1 - j) * this.w + (x < 0 ? x0 + i : x1 - i)] = i + j < size - 1 ? WALL : SLANTED + corner;
+  /** Adds floor. What is floor already stays floor, so shapes can overlap. */
+  private open(rect: Rect, cut?: Cut) {
+    for (let y = rect[1]; y <= rect[3]; y++) for (let x = rect[0]; x <= rect[2]; x++) {
+      const at = y * this.w + x, is = part(x, y, rect, cut);
+      if (is === FREE || (is !== WALL && this.grid[at] === WALL)) this.grid[at] = is;
+    }
+  }
+  /** Puts a wall around a room, slanted like the room itself. Outside, the wall half of a slanted tile is the one towards the room. */
+  private enclose([x0, y0, x1, y1]: Rect, cut?: Cut) {
+    for (let y = y0 - 1; y <= y1 + 1; y++) for (let x = x0 - 1; x <= x1 + 1; x++) {
+      const at = y * this.w + x, is = part(x, y, [x0 - 1, y0 - 1, x1 + 1, y1 + 1], cut);
+      if (is !== WALL) this.grid[at] = is === FREE || this.grid[at] !== FREE ? WALL : SLANTED + ((is - SLANTED + 2) % 4);
+    }
   }
 
   /** Locked rooms are passed around as one number with a bit for each room. 0 means every door is open. */
@@ -110,6 +130,32 @@ export class Level {
   }
   roomAt({ x, y }: Spot) {
     return this.roomIds.find((id) => this.def.rooms[id].rects.some((rect) => inRect(x, y, rect)));
+  }
+  /** Two SVG paths: the line between the walls and all floor, and the floor outside the rooms. `u` is the size of a tile. */
+  draw(u = 1) {
+    let edge = '', halls = '';
+    const { w, h } = this, hall = (x: number, y: number) => !this.roomAt({ x: x + 0.5, y: y + 0.5 });
+    /** Is there floor along the side of this tile that looks in that direction? */
+    const floor = (x: number, y: number, dx: number, dy: number) => { const wall = this.slope(x, y); return wall ? (dx ? wall.x === -dx : wall.y === -dy) : !this.blocksSight(x, y); };
+    /** Finds the runs of neighbors in every line that have something in common. */
+    const runs = (lines: number, length: number, is: (line: number, i: number) => boolean, draw: (line: number, from: number, to: number) => void) => {
+      for (let line = 0; line < lines; line++) for (let i = 0, from = -1; i <= length; i++) {
+        const on = i < length && is(line, i);
+        if (on && from < 0) from = i;
+        if (!on && from >= 0) draw(line * u, from * u, i * u), from = -1;
+      }
+    };
+    runs(h + 1, w, (y, x) => floor(x, y - 1, 0, 1) !== floor(x, y, 0, -1), (y, a, b) => { edge += `M${a} ${y}H${b}`; });
+    runs(w + 1, h, (x, y) => floor(x - 1, y, 1, 0) !== floor(x, y, -1, 0), (x, a, b) => { edge += `M${x} ${a}V${b}`; });
+    runs(h, w, (y, x) => !this.blocksSight(x, y) && hall(x, y), (y, a, b) => { halls += `M${a} ${y}H${b}V${y + u}H${a}Z`; });
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const wall = this.slope(x, y);
+      if (!wall) continue;
+      const slant = wall.x === wall.y ? `M${x * u} ${(y + 1) * u}L${(x + 1) * u} ${y * u}` : `M${x * u} ${y * u}L${(x + 1) * u} ${(y + 1) * u}`;
+      edge += slant;
+      if (hall(x, y)) halls += `${slant}L${(x + +(wall.x < 0)) * u} ${(y + +(wall.y < 0)) * u}Z`;
+    }
+    return { edge, halls };
   }
   /** Names of all stations of one kind, for example every "wiring" panel. */
   places(kind: string) {
