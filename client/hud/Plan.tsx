@@ -29,11 +29,24 @@ export function Plan({ level, names = true, className = '', children }: { level:
     </svg>
   );
 }
-/** The names of the rooms. The one with the emergency button has its name below that. */
-const Names = ({ level }: { level: Level }) => Object.entries(level.def.rooms).map(([id, room]) => {
-  const at = middle(room.rects[0]), { table } = level.def, y = level.roomAt(table) === id ? table.y + 3.4 : at.y;
-  return <text key={id} x={at.x} y={y} fill="#fff" stroke="#0c1130" strokeWidth=".55" paintOrder="stroke" strokeLinejoin="round" fontSize={/\S{13}/.test(room.name) ? 1.4 : 1.7} fontWeight="600" textAnchor="middle" dominantBaseline="central">{room.name.split(' ').map((word, i, all) => <tspan key={i} x={at.x} dy={i ? 1.8 : (1 - all.length) * 0.9}>{word}</tspan>)}</text>;
-});
+/** Where the name of a room fits: near the middle, without covering a task, a vent, the emergency button or whoever stands behind it at the start. */
+function namePlace(level: Level, { name, rects: [rect] }: Level['def']['rooms'][string]) {
+  const words = name.split(' '), size = /\S{13}/.test(name) ? 1.4 : 1.7, { x, y } = middle(rect), { table } = level.def;
+  const w = Math.max(...words.map((word) => word.length)) * size * 0.27 + 0.2, h = words.length * 0.9 - 0.15; // half of its width and height
+  const signs = [...Object.values(level.stations).map((s) => ({ ...s, r: 1.2 })), ...level.vents.map((s) => ({ ...s, r: 1 })), { ...table, r: 1.4 }, { x: table.x, y: table.y - 2.5, r: 1.4 }];
+  let best = { x, y, cost: Infinity };
+  for (let dx = -8; dx <= 8; dx += 0.25) for (let dy = -6; dy <= 6; dy += 0.25) {
+    const out = Math.max(0, Math.abs(dx) + w - (rect[2] - rect[0] + 1) / 2) + Math.max(0, Math.abs(dy) + h - (rect[3] - rect[1] + 1) / 2);
+    const covered = signs.reduce((sum, s) => sum + Math.max(0, Math.min(w + s.r - Math.abs(s.x - x - dx), h + s.r - Math.abs(s.y - y - dy))), 0);
+    const cost = covered * 20 + out * 12 + Math.hypot(dx, dy);
+    if (cost < best.cost) best = { x: x + dx, y: y + dy, cost };
+  }
+  return { ...best, words, size };
+}
+const Names = ({ level }: { level: Level }) => useMemo(() => Object.entries(level.def.rooms).map(([id, room]) => {
+  const { x, y, words, size } = namePlace(level, room);
+  return <text key={id} data-room={id} x={x} y={y} fill="#fff" stroke="#0c1130" strokeWidth=".55" paintOrder="stroke" strokeLinejoin="round" fontSize={size} fontWeight="600" textAnchor="middle" dominantBaseline="central">{words.map((word, i) => <tspan key={i} x={x} dy={i ? 1.8 : (1 - words.length) * 0.9}>{word}</tspan>)}</text>;
+}), [level]);
 
 const Dots = ({ level, ids, r, fill, className }: { level: Level; ids: string[]; r: number; fill: string; className?: string }) => (
   <path d={ids.map((id) => circle(level.stations[id].x, level.stations[id].y, r)).join('')} fill={fill} stroke="#0c1130" strokeWidth=".4" className={className} />);
