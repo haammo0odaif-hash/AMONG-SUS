@@ -1,253 +1,247 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Game, Player } from '../server/game.ts';
-import { BOILER_TIME, LAG, SHUTTER_TIME, TUNNEL_COOLDOWN } from '../shared/constants.ts';
-import { blocksWalk, dist, HALLS, inRect, type Rect, ROOM_IDS, ROOMS, STATIONS, TUNNELS } from '../shared/map.ts';
-import { canSee } from '../shared/move.ts';
+import { DOOR_TIME, LIGHTS_OUT_SIGHT, OXYGEN_TIME, REACTOR_TIME } from '../shared/constants.ts';
+import { LEVELS } from '../shared/maps/index.ts';
+import { sightOf } from '../shared/move.ts';
 import { round, run } from './helpers.ts';
 
-/** A round in which the saboteurs may break something right away. */
-function ready(n = 5, saboteurs = 1) {
-  const r = round(n, saboteurs);
-  run(r.game, r.game.settings.sabotageCooldown);
+/** A round in which the aliens may sabotage right away. */
+function ready(n = 6) {
+  const r = round(n);
+  run(r.game, Math.max(r.game.settings.sabotageCooldown, 26));
   return r;
 }
-const standAt = (p: Player, station: keyof typeof STATIONS) => Object.assign(p, { x: STATIONS[station].x, y: STATIONS[station].y, inputs: [] });
-let seq = 0;
-const walk = (game: Game, p: Player, dx: number, dy: number, steps: number) => {
-  for (let i = 0; i < steps; i++) {
-    game.handle(p.id, 'move', [++seq, dx * 100, dy * 100]);
-    run(game, 1 / 30);
-  }
-};
 
-test('sabotage: saboteurs only, one at a time, after a shared cooldown that starts when the trouble ends', () => {
-  const { game, p } = round(7, 2);
-  game.handle(p[0].id, 'sabotage', ['power']);
-  assert.equal(game.sabotage, null, 'starts on cooldown');
+test('sabotage: aliens only, one at a time, after a shared cooldown that starts when the trouble ends', () => {
+  const r = round(6), { game, p, act, go } = r;
+  act(p[0], 'sabotage', 'lights');
+  assert.equal(game.sabotage, null, 'on cooldown');
   run(game, game.settings.sabotageCooldown);
-  game.handle(p[2].id, 'sabotage', ['power']);
-  assert.equal(game.sabotage, null, 'workers cannot');
-  for (const bad of [null, 'power', [], ['flood'], ['shutters'], ['shutters', 'roof'], ['shutters', '__proto__']]) game.handle(p[0].id, 'sabotage', bad);
+  act(p[1], 'sabotage', 'lights');
+  for (const bad of ['nope', null, 5, ['lights'], 'doors', 'toString']) act(p[0], 'sabotage', bad);
   assert.equal(game.sabotage, null);
-  game.handle(p[0].id, 'sabotage', ['power']);
-  game.handle(p[1].id, 'sabotage', ['boiler']);
-  assert.deepEqual(game.sabotage, { kind: 'power' });
-  run(game, 100);
-  standAt(p[3], 'breaker');
-  game.handle(p[3].id, 'fix', 0);
+  act(p[0], 'sabotage', 'lights');
+  act(p[0], 'sabotage', 'reactor');
+  assert.deepEqual(game.sabotage, { kind: 'lights' });
+  run(game, 60);
+  go(p[1], 'lights');
+  act(p[1], 'repair', 'lights');
+  act(p[1], 'repaired');
+  assert.ok(game.sabotage, 'too fast to be true');
+  run(game, 2);
+  act(p[1], 'repaired');
   assert.equal(game.sabotage, null);
-  game.handle(p[1].id, 'sabotage', ['boiler']);
-  assert.equal(game.sabotage, null, 'the other saboteur waits too');
-  run(game, game.settings.sabotageCooldown);
-  game.handle(p[1].id, 'sabotage', ['boiler']);
-  assert.equal(game.viewFor(p[2]).sabotage?.kind, 'boiler');
-  assert.ok(game.viewFor(p[0]).me.sabotageAt > 0);
-  assert.deepEqual([game.viewFor(p[2]).me.sabotageAt, game.viewFor(p[2]).me.tunnelAt, game.viewFor(p[2]).me.tapeAt], [0, 0, 0], 'workers are not told');
+  act(p[0], 'sabotage', 'reactor');
+  assert.equal(game.sabotage, null, 'cooldown again');
 });
 
-test('power cut: workers see 2 tiles until the breaker is reset, saboteurs see as before', () => {
-  const { game, p } = ready();
-  Object.assign(p[0], { x: 20, y: 11 });
-  Object.assign(p[1], { x: 23, y: 11 });
-  const sees = (a: Player) => game.snapFor(a).p.length > 0;
-  assert.ok(sees(p[0]) && sees(p[1]));
-  game.handle(p[0].id, 'sabotage', ['power']);
-  assert.ok(sees(p[0]));
-  assert.ok(!sees(p[1]));
-  p[1].x = 21.9;
-  assert.ok(sees(p[1]));
-  game.handle(p[2].id, 'fix', 0);
-  assert.ok(game.sabotage, 'not at the breaker');
-  standAt(p[2], 'breaker');
-  game.handle(p[2].id, 'fix', 0);
-  assert.equal(game.sabotage, null);
+test('lights out: the crew sees 2 tiles, the alien sees as before', () => {
+  const { game, p, act, near } = ready();
+  near(p[1], p[2], 3);
+  near(p[0], p[2], -3);
+  assert.equal(game.snapFor(p[2]).p.length, 8);
+  act(p[0], 'sabotage', 'lights');
+  assert.equal(game.snapFor(p[2]).p.length, 0);
+  assert.equal(game.snapFor(p[0]).p.length, 8);
+  assert.equal(sightOf('engineer', game.settings, game.sabotage), LIGHTS_OUT_SIGHT);
+  act(p[1], 'repair', 'lights');
+  assert.equal(p[1].repair, null, 'not at the switches');
 });
 
-test('the buzzer is off during a sabotage, but a report still works and ends it', () => {
-  const { game, p, near } = ready();
-  game.handle(p[0].id, 'sabotage', ['boiler']);
-  Object.assign(p[2], { x: 30, y: 17.8 });
-  game.handle(p[2].id, 'buzz', 0);
+test('reactor: aliens win when nobody stops it', () => {
+  const { game, p, act } = ready();
+  act(p[0], 'sabotage', 'reactor');
+  run(game, REACTOR_TIME - 0.5);
   assert.equal(game.phase, 'play');
-  assert.equal(p[2].buzzed, false, 'and is not used up');
-  near(p[0], p[1]);
-  game.handle(p[0].id, 'wrap', p[1].id);
-  near(p[2], p[1]);
-  game.handle(p[2].id, 'report', 0);
-  assert.equal(game.phase, 'discuss');
-  assert.equal(game.sabotage, null);
-  run(game, game.settings.discussion + game.settings.voting + 7);
-  assert.equal(game.phase, 'play');
-  assert.ok(game.sabotageAt > game.now, 'and the cooldown starts again');
+  run(game, 1);
+  assert.deepEqual([game.over?.winner, game.over?.why], ['alien', 'The reactor melted down.']);
 });
 
-test('boiler: saboteurs win when nobody stops it', () => {
-  const { game, p } = ready();
-  game.handle(p[0].id, 'sabotage', ['boiler']);
-  run(game, BOILER_TIME - 1);
-  assert.equal(game.phase, 'play');
-  run(game, 1.1);
-  assert.deepEqual([game.phase, game.over?.winner], ['lobby', 'saboteur']);
-  assert.match(game.over!.why, /boiler/);
-});
-
-test('boiler: needs two players on two valves at the same time', () => {
-  const { game, p } = ready();
-  game.handle(p[0].id, 'sabotage', ['boiler']);
-  const held = () => (game.sabotage as { held: boolean[] } | null)?.held;
-  game.handle(p[2].id, 'valve', 0);
+test('reactor: needs two players on two pads at the same time', () => {
+  const { game, p, act, go } = ready(), ok = () => (game.sabotage as { ok: boolean[] }).ok;
+  act(p[0], 'sabotage', 'reactor');
+  act(p[1], 'pad', 0);
+  assert.equal(p[1].pad, -1, 'too far away');
+  go(p[1], 'reactorA');
+  act(p[1], 'pad', 0);
+  act(p[1], 'pad', 1);
   run(game, 0.1);
-  assert.deepEqual(held(), [false, false], 'too far away');
-  standAt(p[2], 'valveA');
-  game.handle(p[2].id, 'valve', 0);
-  game.handle(p[2].id, 'valve', 1);
+  assert.deepEqual(ok(), [false, false], 'one player cannot reach both');
+  act(p[1], 'pad', 0);
   run(game, 0.1);
-  assert.deepEqual(held(), [false, false], 'reaching for the far one lets go of the near one');
-  game.handle(p[2].id, 'valve', 0);
-  run(game, 5);
-  assert.deepEqual(held(), [true, false], 'one player is not enough');
-  walk(game, p[2], 1, 0, 2);
-  assert.deepEqual(held(), [false, false], 'walking away lets go');
-  standAt(p[2], 'valveA');
-  game.handle(p[2].id, 'valve', 0);
+  assert.deepEqual(ok(), [true, false]);
+  act(p[1], 'move', [1, 100, 0]);
   run(game, 0.1);
+  assert.deepEqual(ok(), [false, false], 'walking away lets go');
+  go(p[1], 'reactorA');
+  act(p[1], 'pad', 0);
+  go(p[2], 'reactorB');
+  act(p[2], 'pad', 1);
   game.drop(p[2].id);
   run(game, 0.1);
-  assert.deepEqual(held(), [false, false], 'so does losing the connection');
-  standAt(p[3], 'valveA');
-  standAt(p[4], 'valveB');
-  game.handle(p[3].id, 'valve', 0);
-  game.handle(p[3].id, 'valve', -1);
-  game.handle(p[4].id, 'valve', 1);
+  assert.deepEqual(ok(), [true, false], 'a lost connection lets go as well');
+  game.join({ key: p[2].key });
+  act(p[2], 'pad', 1);
   run(game, 0.1);
-  assert.deepEqual(held(), [false, true], 'not at the same time');
-  game.handle(p[3].id, 'valve', 0);
-  run(game, 0.1);
-  assert.equal(game.sabotage, null, 'fixed');
-});
-
-test('steps that were still on their way do not pull a player off a valve', () => {
-  const { game, p } = ready();
-  game.handle(p[0].id, 'sabotage', ['boiler']);
-  standAt(p[2], 'valveA');
-  for (let i = 0; i < 6; i++) game.handle(p[2].id, 'move', [++seq, 0, -100]);
-  game.handle(p[2].id, 'valve', 0);
-  run(game, 1);
-  assert.equal(p[2].valve, 0);
-  assert.equal(p[2].ack, seq, 'the skipped steps are confirmed, so the iPad does not wait for them');
-});
-
-test('shutters: nobody walks or sees through for 10 seconds, then they open', () => {
-  const { game, p } = ready();
-  Object.assign(p[2], { x: 45, y: 13, inputs: [] });
-  Object.assign(p[3], { x: 49, y: 13 });
-  assert.ok(game.snapFor(p[2]).p.includes(3));
-  game.handle(p[0].id, 'sabotage', ['shutters', 'paint']);
-  assert.ok(!game.snapFor(p[2]).p.includes(3), 'hidden behind the shutter');
-  walk(game, p[2], 1, 0, 60);
-  assert.ok(p[2].x < 46, 'stopped outside');
-  run(game, SHUTTER_TIME - 2.2);
-  assert.ok(game.sabotage);
-  run(game, 0.5);
   assert.equal(game.sabotage, null);
-  walk(game, p[2], 1, 0, 60);
-  assert.ok(p[2].x > 48, 'open again');
 });
 
-test('closing shutters never trap anyone in a doorway', () => {
-  for (const room of ROOM_IDS) for (const door of ROOMS[room].doors as Rect[]) {
-    for (let x = door[0] - 0.4; x <= door[2] + 1.4; x += 0.3) for (let y = door[1] - 0.4; y <= door[3] + 1.4; y += 0.3) {
-      if (blocksWalk(Math.floor(x), Math.floor(y))) continue;
-      const { game, p } = round();
-      game.sabotageAt = 0;
-      Object.assign(p[1], { x, y, inputs: [] });
-      game.handle(p[0].id, 'sabotage', ['shutters', room]);
-      assert.ok(!blocksWalk(Math.floor(p[1].x), Math.floor(p[1].y), room), `${room} at ${x}, ${y}`);
-      assert.ok(dist(p[1], { x, y }) < 2, 'moved only a little');
-      const from = { x: p[1].x, y: p[1].y };
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) walk(game, p[1], dx, dy, 4);
-      assert.ok(dist(p[1], from) < 1 && !blocksWalk(Math.floor(p[1].x), Math.floor(p[1].y), room));
+test('steps that were still on their way do not pull a player off a pad', () => {
+  const { game, p, act, go } = ready();
+  act(p[0], 'sabotage', 'reactor');
+  go(p[1], 'reactorA');
+  act(p[1], 'move', [1, 100, 0, 100, 0]);
+  act(p[1], 'pad', 0);
+  run(game, 0.1);
+  assert.deepEqual([p[1].pad, p[1].ack], [0, 2]);
+});
+
+test('oxygen: the right code at both keypads saves everyone', () => {
+  const { game, p, act, go } = ready();
+  act(p[0], 'sabotage', 'oxygen');
+  const s = game.sabotage as { code: string; ok: boolean[] };
+  assert.match(s.code, /^\d{4}$/);
+  act(p[1], 'code', [0, s.code]);
+  go(p[1], 'oxygenA');
+  for (const bad of [[0, '0000'], [1, s.code], [0, Number(s.code)], s.code, null, [2, s.code]]) act(p[1], 'code', bad);
+  assert.deepEqual(s.ok, [false, false]);
+  act(p[1], 'code', [0, s.code]);
+  assert.deepEqual(s.ok, [true, false]);
+  go(p[1], 'oxygenB');
+  act(p[1], 'code', [1, s.code]);
+  assert.equal(game.sabotage, null, 'one player may do both');
+});
+
+test('oxygen: aliens win when it runs out', () => {
+  const { game, p, act } = ready();
+  act(p[0], 'sabotage', 'oxygen');
+  run(game, OXYGEN_TIME + 0.1);
+  assert.deepEqual([game.over?.winner, game.over?.why], ['alien', 'The oxygen ran out.']);
+});
+
+test('communications down: the crew loses tasks, the bar and all screens until the radio works again', () => {
+  const { game, p, act, go } = ready();
+  go(p[1], 'cameras');
+  act(p[1], 'panel', 'cameras');
+  assert.equal(p[1].panel, 'cameras');
+  act(p[0], 'sabotage', 'comms');
+  const view = game.viewFor(p[1]);
+  assert.deepEqual([view.me.tasks, view.progress, view.me.panel], [[], -1, null]);
+  act(p[1], 'panel', 'cameras');
+  assert.equal(p[1].panel, null);
+  p[2].tasks = [{ type: 'align', at: ['align1'], step: 0 }];
+  go(p[2], 'align1');
+  act(p[2], 'task', 0);
+  assert.equal(p[2].openTask, -1);
+  assert.ok(game.viewFor(p[0]).me.tasks.length, 'the alien still sees its fake list');
+  go(p[1], 'comms');
+  act(p[1], 'repair', 'comms');
+  run(game, 1.1);
+  act(p[1], 'repaired');
+  assert.equal(game.sabotage, null);
+  assert.equal(game.viewFor(p[1]).me.tasks.length, 5);
+});
+
+test('doors: a locked room lets nobody through and nobody look in for 10 seconds', () => {
+  const { game, p, act } = ready();
+  Object.assign(p[0], { x: 40, y: 18.5 });
+  Object.assign(p[1], { x: 12.5, y: 13 }); // West Hall, below the door of Medbay
+  Object.assign(p[2], { x: 12.5, y: 9.5 });
+  assert.equal(game.snapFor(p[1]).p.length, 4);
+  act(p[1], 'doors', 'medbay');
+  for (const bad of ['nope', null, 3, 'constructor']) act(p[0], 'doors', bad);
+  assert.equal(game.doors, null);
+  act(p[0], 'doors', 'medbay');
+  act(p[0], 'doors', 'admin');
+  assert.equal(game.viewFor(p[1]).doors?.room, 'medbay');
+  assert.equal(game.snapFor(p[1]).p.length, 0);
+  for (let i = 1; i <= 45; i++) act(p[1], 'move', [i, 0, -100]), run(game, 1 / 30);
+  assert.ok(p[1].y > 12.3, `stopped at the door, not at ${p[1].y}`);
+  run(game, DOOR_TIME);
+  assert.equal(game.doors, null);
+  for (let i = 46; i <= 90; i++) act(p[1], 'move', [i, 0, -100]), run(game, 1 / 30);
+  assert.ok(p[1].y < 11);
+  act(p[0], 'doors', 'admin');
+  assert.equal(game.doors, null, 'on cooldown');
+  act(p[0], 'sabotage', 'lights');
+  assert.ok(game.sabotage, 'which other sabotage does not share');
+});
+
+test('closing doors never traps anyone in a doorway, on any map', () => {
+  for (const [map, level] of LEVELS.entries()) for (const room of level.roomIds) for (const [x0, y0, x1, y1] of level.def.rooms[room].doors) {
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const { game, p, act } = round();
+      game.settings.map = map;
+      game.doorsAt = 0;
+      Object.assign(p[1], { x: x + 0.1, y: y + 0.9 });
+      act(p[0], 'doors', room);
+      assert.equal(game.doors?.room, room);
+      assert.ok(!level.blocksWalk(Math.floor(p[1].x), Math.floor(p[1].y), level.lock(room)), `${level.def.name}: ${room}`);
     }
   }
 });
 
-test('tunnels: saboteurs only, from either end, with a cooldown', () => {
-  const { game, p } = round();
-  const [dock, warehouse] = TUNNELS[0];
-  const at = (q: Player) => ({ x: q.x, y: q.y });
-  Object.assign(p[0], dock);
-  game.handle(p[0].id, 'tunnel', 0);
-  assert.deepEqual(at(p[0]), dock, 'starts on cooldown');
-  run(game, TUNNEL_COOLDOWN);
-  Object.assign(p[1], dock);
-  game.handle(p[1].id, 'tunnel', 0);
-  assert.deepEqual(at(p[1]), dock, 'workers cannot');
-  game.handle(p[0].id, 'tunnel', 0);
-  assert.deepEqual(at(p[0]), warehouse);
-  game.handle(p[0].id, 'tunnel', 0);
-  assert.deepEqual(at(p[0]), warehouse, 'cooldown');
-  run(game, TUNNEL_COOLDOWN);
-  Object.assign(p[0], { x: 30, y: 28 });
-  game.handle(p[0].id, 'tunnel', 0);
-  assert.deepEqual(at(p[0]), { x: 30, y: 28 }, 'not at a hatch');
-  for (const [a, b] of TUNNELS) for (const [from, to] of [[a, b], [b, a]]) {
-    Object.assign(p[0], from);
-    p[0].tunnelAt = 0;
-    game.handle(p[0].id, 'tunnel', 0);
-    assert.deepEqual(at(p[0]), to);
-  }
+test('the emergency button is off during a sabotage, but a report still works and ends it', () => {
+  const { game, p, act, kill } = ready();
+  act(p[0], 'sabotage', 'reactor');
+  Object.assign(p[2], { x: 32, y: 5 });
+  act(p[2], 'button');
+  assert.equal(game.phase, 'play');
+  kill(p[0], p[1]);
+  act(p[0], 'report');
+  assert.equal(game.phase, 'discuss');
+  assert.equal(game.sabotage, null);
 });
 
-test('security booth: shows exactly the players in the chosen corridor, and only from the console', () => {
-  const { game, p } = ready();
-  const [, , north, south] = p;
-  Object.assign(p[1], { x: 38.5, y: 5 });
-  Object.assign(north, { x: 16, y: 11 });
-  Object.assign(south, { x: 20, y: 28 });
-  Object.assign(p[4], { x: 38.5, y: 6.5 });
-  Object.assign(p[0], { x: 20, y: 4 });
-  const seen = () => game.snapFor(p[1]).p.filter((_, i) => i % 3 === 0).map((i) => game.players[i].name);
-  Object.assign(north, { x: 24, y: 28 });
-  game.handle(north.id, 'watch', 0);
-  assert.equal(north.watching, null, 'not at the console');
-  Object.assign(north, { x: 16, y: 11 });
-  assert.deepEqual(seen(), ['P4'], 'normal sight first');
-  standAt(p[1], 'console');
-  for (const bad of [9, -1, 'x', 0.5]) game.handle(p[1].id, 'watch', bad);
-  assert.equal(p[1].watching, null);
-  game.handle(p[1].id, 'watch', 0);
-  assert.deepEqual(seen(), ['P2'], 'only the north hall');
-  game.handle(p[1].id, 'watch', 2);
-  assert.deepEqual(seen(), ['P3'], 'only the south hall');
-  game.bodies = [{ id: p[4].id, x: 21, y: 28 }];
-  assert.equal(game.snapFor(p[1]).b.length, 3, 'wrapped workers show up too');
-  walk(game, p[1], 0, 1, 2);
-  assert.deepEqual(seen(), ['P4'], 'walking away switches it off');
-  assert.equal(HALLS.length, 4);
+test('cameras: show exactly the players in the chosen hallway, and only from the security room', () => {
+  const { game, p, act, go, kill } = ready(), seen = () => game.snapFor(p[1]).p.filter((_, i) => i % 4 === 0);
+  act(p[1], 'panel', 'cameras');
+  assert.equal(p[1].panel, null, 'too far away');
+  go(p[1], 'cameras');
+  act(p[1], 'panel', 'cameras');
+  Object.assign(p[2], { x: 12, y: 24 }); // West Hall
+  Object.assign(p[3], { x: 32, y: 24 }); // Central Hall
+  assert.deepEqual([game.viewFor(p[1]).me.watching, seen()], [0, [2]]);
+  for (const bad of [99, -1, null, 'x']) act(p[1], 'watch', bad);
+  act(p[1], 'watch', 1);
+  assert.deepEqual(seen(), [3]);
+  kill(p[0], p[1]);
+  assert.equal(p[1].panel, null);
+  assert.equal(game.viewFor(p[1]).me.watching, null);
 });
 
-test('the security booth closes when its player is wrapped or a meeting starts', () => {
-  const { game, p } = ready();
-  standAt(p[1], 'console');
-  game.handle(p[1].id, 'watch', 1);
-  Object.assign(p[0], { x: p[1].x + 0.9, y: p[1].y });
-  game.handle(p[0].id, 'wrap', p[1].id);
-  assert.equal(p[1].watching, null);
-  standAt(p[2], 'console');
-  game.handle(p[2].id, 'watch', 1);
-  Object.assign(p[3], { x: 30, y: 17.8 });
-  game.handle(p[3].id, 'buzz', 0);
-  assert.equal(p[2].watching, null);
+test('room counter: counts people and bodies in each room, without names', () => {
+  const { game, p, act, go, kill } = ready(), { roomIds } = game.level;
+  go(p[1], 'radar');
+  act(p[1], 'panel', 'radar');
+  Object.assign(p[5], { x: 8, y: 30 });
+  kill(p[0], p[5]); // in Electrical
+  const count = Object.fromEntries(game.snapFor(p[1]).c!.map((n, i) => [roomIds[i], n]));
+  assert.deepEqual([count.electrical, count.admin, count.navigation, count.storage], [2, 1, 1, 0]);
+  act(p[1], 'move', [1, 0, 100]);
+  run(game, 0.1);
+  assert.equal(game.snapFor(p[1]).c, undefined, 'walking away closes the screen');
 });
 
-test('machines and hatches only work from inside their own room', () => {
-  const spots = [...Object.entries(STATIONS).filter(([id]) => id !== 'buzzer'), ...TUNNELS.flat().map((s, i) => [`hatch ${i}`, s] as const)];
-  for (const [id, spot] of spots) {
-    const home = ROOM_IDS.find((r) => inRect(spot.x, spot.y, ROOMS[r].rect as Rect))!;
-    for (let y = 0.5; y < 40; y++) for (let x = 0.5; x < 60; x++) {
-      if (blocksWalk(Math.floor(x), Math.floor(y)) || dist({ x, y }, spot) > 1.5 + LAG) continue;
-      assert.ok(inRect(x, y, ROOMS[home].rect as Rect) || canSee({ x, y }, spot, 3), `${id} can be used through a wall from ${x}, ${y}`);
-    }
-  }
+test('vitals: a map without them has none to open, a map with them shows who is alive', () => {
+  const { game, p, act, kill } = ready();
+  act(p[1], 'panel', 'vitals');
+  assert.equal(p[1].panel, null);
+  kill(p[0], p[2]);
+  game.settings.map = 2;
+  Object.assign(p[1], game.level.stations.vitals);
+  act(p[1], 'panel', 'vitals');
+  assert.deepEqual(game.snapFor(p[1]).v, [0, 0, 1, 0, 0, 0]);
+});
+
+test('stations only work from inside their own room', () => {
+  const { p, act, game } = ready();
+  const { wiring3 } = game.level.stations; // at the top wall of Navigation
+  p[1].tasks = [{ type: 'wiring', at: ['wiring3'], step: 0 }];
+  Object.assign(p[1], { x: wiring3.x, y: wiring3.y - 1.9 });
+  act(p[1], 'task', 0);
+  assert.equal(p[1].openTask, -1, 'close enough, but behind the wall');
+  Object.assign(p[1], { x: wiring3.x, y: wiring3.y + 1.9 });
+  act(p[1], 'task', 0);
+  assert.equal(p[1].openTask, 0);
 });

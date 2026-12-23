@@ -1,9 +1,9 @@
-import { blocksSight, blocksWalk, type RoomId } from './map.ts';
-import { DARK_SIGHT, RADIUS, SPEED, TICK } from './constants.ts';
-import type { Role, Sabotage, Settings } from './types.ts';
+import { FINAL_SPEED, FINAL_TIME, GHOST_SPEED, LIGHTS_OUT_SIGHT, RADIUS, type Settings, SPEED, TICK, teamOf } from './constants.ts';
+import type { Level, Spot } from './level.ts';
+import type { Hunt, Role, Sabotage } from './types.ts';
 
-/** One movement step. Server and client run this same code, so prediction matches exactly. */
-export function step(p: { x: number; y: number }, dx: number, dy: number, speed: number, sealed?: RoomId | null) {
+/** One movement step. The server and every iPad run this same code, so an iPad's guess of where it will be matches exactly. */
+export function step(level: Level, p: Spot, dx: number, dy: number, speed: number, locked = 0) {
   const len = Math.max(1, Math.hypot(dx, dy));
   let x = p.x + (dx / len) * speed * (SPEED / TICK);
   let y = p.y + (dy / len) * speed * (SPEED / TICK);
@@ -11,7 +11,7 @@ export function step(p: { x: number; y: number }, dx: number, dy: number, speed:
   for (const corners of [false, true]) {
     for (let ty = Math.floor(y - RADIUS); ty <= Math.floor(y + RADIUS); ty++) {
       for (let tx = Math.floor(x - RADIUS); tx <= Math.floor(x + RADIUS); tx++) {
-        if (!blocksWalk(tx, ty, sealed)) continue;
+        if (!level.blocksWalk(tx, ty, locked)) continue;
         const ox = x - Math.min(Math.max(x, tx), tx + 1);
         const oy = y - Math.min(Math.max(y, ty), ty + 1);
         if ((ox !== 0 && oy !== 0) !== corners) continue;
@@ -26,8 +26,15 @@ export function step(p: { x: number; y: number }, dx: number, dy: number, speed:
   p.y = y;
 }
 
+/** Ghosts are a little faster and fly through walls. */
+export function fly(level: Level, p: Spot, dx: number, dy: number, speed: number) {
+  const len = Math.max(1, Math.hypot(dx, dy)), by = (speed * GHOST_SPEED * SPEED) / TICK / len;
+  p.x = Math.min(level.w - 0.5, Math.max(0.5, p.x + dx * by));
+  p.y = Math.min(level.h - 0.5, Math.max(0.5, p.y + dy * by));
+}
+
 /** Distance from (x, y) along a unit direction to the first wall, or `max`. */
-export function ray(x: number, y: number, dx: number, dy: number, max: number, sealed?: RoomId | null): number {
+export function ray(level: Level, x: number, y: number, dx: number, dy: number, max: number, locked = 0): number {
   let tx = Math.floor(x), ty = Math.floor(y);
   const ix = dx ? Math.abs(1 / dx) : Infinity, iy = dy ? Math.abs(1 / dy) : Infinity;
   let nx = dx ? (dx > 0 ? tx + 1 - x : x - tx) * ix : Infinity;
@@ -36,22 +43,28 @@ export function ray(x: number, y: number, dx: number, dy: number, max: number, s
     const d = Math.min(nx, ny);
     if (d >= max) return max;
     if (nx < ny) { tx += Math.sign(dx); nx += ix; } else { ty += Math.sign(dy); ny += iy; }
-    if (blocksSight(tx, ty, sealed)) return d;
+    if (level.blocksSight(tx, ty, locked)) return d;
   }
 }
 
 /** True when b is in range of a and any part of b's body has a clear line. */
-export function canSee(a: { x: number; y: number }, b: { x: number; y: number }, range: number, sealed?: RoomId | null): boolean {
+export function canSee(level: Level, a: Spot, b: Spot, range: number, locked = 0): boolean {
   const vx = b.x - a.x, vy = b.y - a.y, d = Math.hypot(vx, vy);
   if (d > range) return false;
   if (d < 0.01) return true;
   for (const side of [0, 0.3, -0.3]) {
     const x = vx - (vy / d) * side, y = vy + (vx / d) * side, len = Math.hypot(x, y);
-    if (ray(a.x, a.y, x / len, y / len, len, sealed) >= len) return true;
+    if (ray(level, a.x, a.y, x / len, y / len, len, locked) >= len) return true;
   }
   return false;
 }
 
-/** How far a living player sees, in tiles. */
+/** How far a living player sees, in tiles. Only the crew is blinded when the lights go out. */
 export const sightOf = (role: Role, s: Settings, sabotage: Sabotage | null) =>
-  role === 'saboteur' ? s.saboteurSight : sabotage?.kind === 'power' ? Math.min(DARK_SIGHT, s.workerSight) : s.workerSight;
+  teamOf(role) === 'alien' ? s.alienSight : sabotage?.kind === 'lights' ? Math.min(LIGHTS_OUT_SIGHT, s.crewSight) : s.crewSight;
+
+/** Walking speed. In Hide and Seek the seeker is quicker at the end, and may not move at all while the others hide. */
+export function speedOf(id: string, s: Settings, hunt: Hunt | null, now: number) {
+  if (hunt?.seeker !== id) return s.speed;
+  return now < hunt.startsAt ? 0 : now > hunt.endsAt - FINAL_TIME * 1000 ? s.speed * FINAL_SPEED : s.speed;
+}

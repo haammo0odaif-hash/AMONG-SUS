@@ -1,35 +1,45 @@
 import { randomInt } from 'node:crypto';
 import {
-  BOILER_TIME, BUZZER_RANGE, CHAT_MAX, COLORS, HATS, LAG, MAX_PLAYERS, MIN_JOB_TIME, MIN_PLAYERS, NAME_MAX, RECONNECT_TIME, REPORT_RANGE, RESULT_TIME, REVEAL_TIME, SETTINGS,
-  SHUTTER_TIME, TICK, TUNNEL_COOLDOWN, USE_RANGE, WRAP_RANGE,
+  BATTERY_PER_TASK, BUTTON_RANGE, CHAT_MAX, COLORS, defaultRoles, defaultSettings, DISSOLVE_TIME, DOOR_COOLDOWN, DOOR_TIME, FADED, FINAL_TIME, FX, GHOST, HIDE_KILL_COOLDOWN,
+  HIDER_VENT_STAY, KILL_RANGES, LAG, MAX_PLAYERS, MIN_PLAYERS, MIN_TASK_TIME, NAME_MAX, NOISE_TIME, OXYGEN_TIME, PING_EVERY, REACTOR_TIME, RECONNECT_TIME, REPORT_RANGE, RESULT_TIME,
+  REVEAL_TIME, SCAN_TIME, SCANNING, SETTINGS, SHIELDED, SPECIAL, type Settings, type SpecialRole, TASK_BONUS, TASKS, teamOf, TICK, USE_RANGE, VENT_COOLDOWN, VENT_RANGE, VENT_STAY,
+  WARDROBE,
 } from '../shared/constants.ts';
-import { blocksWalk, dist, HALLS, inRect, JOBS, ROOM_IDS, type RoomId, seat, type StationId, STATIONS, TUNNELS, VALVES } from '../shared/map.ts';
-import { canSee, sightOf, step } from '../shared/move.ts';
-import type { ChatLine, Job, JobType, Out, Over, Phase, Role, Sabotage, Settings, Snap, View } from '../shared/types.ts';
-import { Bot } from './bots.ts';
+import { dist, inRect, type Level, type Spot } from '../shared/level.ts';
+import { LEVELS, LOBBY } from '../shared/maps/index.ts';
+import { canSee, fly, sightOf, speedOf, step } from '../shared/move.ts';
+import type { ChatLine, Hunt, Look, Note, Out, Over, Panel, Phase, Role, Sabotage, Snap, Task, TaskType, Team, Verdict, View } from '../shared/types.ts';
+import { alienCount, deal, endAbility, equip, shuffle, useAbility } from './roles.ts';
 
 const BURST = 10; // movement steps a player may catch up on after a network hiccup
 const CHAT_KEPT = 40; // lines each group of readers can scroll back through
-const BOT_NAMES = ['Bolt', 'Widget', 'Sprocket', 'Pickle', 'Noodle', 'Biscuit', 'Gizmo', 'Pepper', 'Tinker', 'Waffle', 'Button', 'Crumpet'];
 
 export interface Player {
-  id: string; key: string; name: string; color: number; hat: number; bot: boolean;
+  id: string; key: string; name: string; look: Look; ready: boolean;
   connected: boolean; awayUntil: number; gone: boolean;
   x: number; y: number; inputs: number[][]; ack: number; budget: number;
   role: Role; out: Out | null;
-  announced: boolean; // living players have been told this player is out
-  jobs: Job[]; openJob: number; openedAt: number;
-  tapeAt: number; tunnelAt: number; buzzed: boolean; vote: string | null; chatAt: number;
-  watching: number | null; // the corridor on this player's security screen
-  valve: number; // which boiler valve they are holding, or -1
+  by: string | null; // who took this player out, as they looked at that moment
+  announced: boolean; // living players have been told that this player is out
+  tasks: Task[]; openTask: number; openedAt: number;
+  repair: 'lights' | 'comms' | null; // the repair this player has open
+  pad: number; // which reactor pad they are holding, or -1
+  panel: Panel | null; watching: number; // the security screen they look at, and which hallway the cameras show
+  killAt: number; ventAt: number; abilityAt: number; abilityUntil: number;
+  mark: string | null; trail: string | null; shape: string | null; // the ability's target: as shown to its user, who the Tracker really follows, who a Shapeshifter looks like
+  vent: number | null; ventUntil: number; ventsLeft: number;
+  shieldUntil: number; battery: number; notes: Note[];
+  buttons: number; vote: string | null; chatAt: number;
   seesOver: boolean; // still looking at the last round's ending
 }
 
 /** What every player starts a round with. */
 const fresh = () => ({
-  inputs: [] as number[][], role: 'worker' as Role, out: null as Out | null, announced: false,
-  jobs: [] as Job[], openJob: -1, openedAt: 0, tapeAt: 0, tunnelAt: 0, buzzed: false, vote: null as string | null, chatAt: 0,
-  watching: null as number | null, valve: -1, seesOver: false,
+  ready: false, inputs: [] as number[][], role: 'crewmate' as Role, out: null as Out | null, by: null as string | null, announced: false,
+  tasks: [] as Task[], openTask: -1, openedAt: 0, repair: null, pad: -1, panel: null as Panel | null, watching: 0,
+  killAt: 0, ventAt: 0, abilityAt: 0, abilityUntil: 0, mark: null, trail: null, shape: null,
+  vent: null as number | null, ventUntil: 0, ventsLeft: 0, shieldUntil: 0, battery: 0, notes: [] as Note[],
+  buttons: 0, vote: null as string | null, chatAt: 0, seesOver: false,
 });
 
 const isInt = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
@@ -39,7 +49,18 @@ const clean = (text: unknown, max: number) =>
   typeof text === 'string' ? [...text.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069\s]+/gu, ' ').trim()].slice(0, max).join('').trim() : '';
 
 /** What a nickname looks like: differences in case or in invisible characters do not make it another one. */
-const look = (name: string) => name.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '').toLowerCase();
+const plain = (name: string) => name.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '').toLowerCase();
+
+/** Turns anything a client sent into a valid look. */
+function dress(wanted: unknown): Look {
+  const from = (wanted && typeof wanted === 'object' ? wanted : {}) as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(WARDROBE).map(([part, n]) => [part, isInt(from[part], 0, n - 1) ? from[part] : 0])) as unknown as Look;
+}
+
+interface Body extends Spot { id: string; at: number; until: number; near: string[] }
+
+/** A refusal with a text the player can read. */
+export class Refused extends Error {}
 
 /** All the rules of one room. Knows nothing about sockets, so tests can run it as fast as they like. */
 export class Game {
@@ -49,302 +70,458 @@ export class Game {
   endsAt = 0;
   host = '';
   players: Player[] = [];
-  bodies: { id: string; x: number; y: number }[] = [];
+  bodies: Body[] = [];
   meeting: { caller: string; body: string | null; news: string[] } | null = null;
-  verdict: ReturnType<typeof tally> | null = null;
+  verdict: Verdict | null = null;
   chat: ChatLine[] = [];
   over: Over | null = null;
+  hunt: Hunt | null = null;
+  settings: Settings = defaultSettings();
+  roles = defaultRoles();
   sabotage: Sabotage | null = null;
-  sabotageAt = 0; // when the saboteurs may break something again
-  settings = Object.fromEntries(Object.entries(SETTINGS).map(([k, s]) => [k, s.def])) as unknown as Settings;
-  private bots = new Map<string, Bot>();
+  doors: { room: string; until: number } | null = null;
+  noise: View['noise'] = null;
+  sabotageAt = 0; // when the aliens may sabotage again
+  doorsAt = 0; // when they may lock doors again
+  buttonAt = 0; // when the emergency button works again
+  angels = 0; // how many crewmates who are out can still become Guardian Angels
+  changed = true; // something happened that players should hear about at once
+  private fx: { n: number; kind: number; x: number; y: number; until: number }[] = [];
   private count = 0;
-  private ticks = 0;
 
   constructor(code: string) {
     this.code = code;
   }
 
-  get(id: string) {
+  get level(): Level {
+    return this.phase === 'lobby' ? LOBBY : LEVELS[this.settings.map];
+  }
+  /** The locked room, in the form the level wants it. */
+  private get locked() {
+    return this.level.lock(this.doors?.room);
+  }
+  get(id: string | null) {
     return this.players.find((p) => p.id === id);
   }
 
+  // ---- Coming and going ----
+
   /** Adds a player, or gives a returning one their seat back. Throws a message the player can read. */
-  join(who: { key?: unknown; name?: unknown; color?: unknown; hat?: unknown }): string {
-    if (typeof who.key !== 'string' || who.key.length < 16 || who.key.length > 64) throw new Error('Please reload the page.');
+  join(who: { key?: unknown; name?: unknown; look?: unknown }): string {
+    if (typeof who.key !== 'string' || who.key.length < 16 || who.key.length > 64) throw new Refused('Please reload the page.');
+    this.changed = true;
     const back = this.players.find((p) => p.key === who.key && !p.gone);
     if (back) {
       back.connected = true;
       return back.id;
     }
-    if (this.phase !== 'lobby') throw new Error(this.players.some((p) => p.key === who.key) ? 'You were away too long, so this round went on without you. Join again when it ends.' : 'A round is running. Try again when it ends.');
-    if (this.players.length >= MAX_PLAYERS) throw new Error('This room is full.');
+    if (this.phase !== 'lobby') throw new Refused(this.players.some((p) => p.key === who.key) ? 'You were away too long, so this round went on without you. Join again when it ends.' : 'A round is running. Try again when it ends.');
+    if (this.players.length >= MAX_PLAYERS) throw new Refused('This room is full.');
     const name = clean(who.name, NAME_MAX);
-    if (!look(name)) throw new Error('Pick a nickname first.');
-    if (this.players.some((p) => look(p.name) === look(name))) throw new Error('That nickname is taken in this room.');
-    return this.add(who.key, name, who.color, who.hat, false).id;
-  }
-
-  private add(key: string, name: string, color: unknown, hat: unknown, bot: boolean) {
-    const free = (field: 'color' | 'hat', wanted: unknown, n: number) => {
-      const taken = this.players.map((p) => p[field]);
-      return isInt(wanted, 0, n - 1) && !taken.includes(wanted) ? wanted : Array.from({ length: n }, (_, i) => i).find((i) => !taken.includes(i))!;
-    };
-    const p: Player = {
-      id: `p${++this.count}`, key, name, bot,
-      color: free('color', color, COLORS.length), hat: free('hat', hat, HATS.length),
-      connected: true, awayUntil: 0, gone: false,
-      x: 0, y: 0, ack: 0, budget: 0, ...fresh(),
-    };
+    if (!plain(name)) throw new Refused('Pick a nickname first.');
+    if (this.players.some((p) => plain(p.name) === plain(name))) throw new Refused('That nickname is taken in this room.');
+    const look = dress(who.look), taken = this.players.map((p) => p.look.color);
+    if (taken.includes(look.color)) look.color = COLORS.findIndex((_, i) => !taken.includes(i));
+    const p: Player = { id: `p${++this.count}`, key: who.key, name, look, connected: true, awayUntil: 0, gone: false, ack: 0, budget: 0, ...LOBBY.seat(this.count % MAX_PLAYERS, MAX_PLAYERS), ...fresh() };
     this.players.push(p);
-    if (bot) this.bots.set(p.id, new Bot((type, data) => this.handle(p.id, type, data)));
-    else if (!this.host) this.host = p.id;
-    return p;
+    this.host ||= p.id;
+    return p.id;
   }
 
   /** The connection dropped: the seat stays reserved for a while. */
   drop(id: string) {
     const p = this.get(id);
     if (!p) return;
-    p.connected = false;
-    p.valve = -1;
-    p.awayUntil = this.now + RECONNECT_TIME * 1000;
+    this.changed = true;
+    Object.assign(p, { connected: false, pad: -1, panel: null, openTask: -1, awayUntil: this.now + RECONNECT_TIME * 1000 });
   }
 
   /** The player is gone for good, by choice or after being away too long. */
   leave(id: string) {
     const p = this.get(id);
     if (!p) return;
-    p.connected = false;
-    p.gone = true;
-    p.valve = -1;
-    this.bots.delete(id);
+    this.changed = true;
+    Object.assign(p, { connected: false, gone: true, pad: -1, openTask: -1, vent: null });
     if (this.phase === 'lobby') this.players = this.players.filter((q) => q !== p);
     else if (!p.out) Object.assign(p, { out: 'left', announced: true });
     if (this.host === id) {
-      const humans = this.players.filter((q) => !q.bot && !q.gone);
-      this.host = (humans.find((q) => q.connected) ?? humans[0])?.id ?? '';
+      const others = this.players.filter((q) => !q.gone);
+      this.host = (others.find((q) => q.connected) ?? others[0])?.id ?? '';
     }
     this.checkWin();
   }
 
+  // ---- What players can do ----
+
   /** Every message a player can send. Anything malformed or not allowed right now is ignored. */
-  handle(id: string, type: string | number, data: unknown) {
+  handle(id: string, type: string, data: unknown) {
     const p = this.get(id);
     if (!p || p.gone) return;
-    const lobby = this.phase === 'lobby', host = lobby && id === this.host;
-    const active = this.phase === 'play' && !p.out;
+    if (type === 'move') return this.queue(p, data);
+    this.changed = true;
+    if (type === 'chat') this.say(p, data);
+    else if (type === 'again') p.seesOver = false;
+    else if (this.phase === 'lobby') this.inLobby(p, type, data);
+    else if (this.phase === 'vote' && type === 'vote') {
+      if (!p.out && !p.vote && (data === 'skip' || this.players.some((q) => q.id === data && !q.out))) p.vote = data as string;
+    } else if (this.phase === 'play') {
+      if (type === 'task') this.openTask(p, data);
+      else if (type === 'taskDone') this.finishTask(p, data);
+      else if (type === 'ability') useAbility(this, p, data);
+      else if (!p.out) this.inPlay(p, type, data);
+    }
+  }
+
+  /** Steps come in small groups, as [number of the first step, dx, dy, dx, dy, ...] with dx and dy from -100 to 100. */
+  private queue(p: Player, data: unknown) {
+    if (!Array.isArray(data) || data.length < 3 || data.length > 9 || data.length % 2 === 0 || !isInt(data[0], 1, 2 ** 40) || !data.slice(1).every((v) => isInt(v, -100, 100))) return;
+    for (let i = 1, seq = data[0]; i < data.length; i += 2, seq++) {
+      if (seq > (p.inputs.at(-1)?.[0] ?? p.ack)) p.inputs.push([seq, data[i], data[i + 1]]);
+    }
+    while (p.inputs.length > TICK) p.ack = p.inputs.shift()![0];
+  }
+
+  private inLobby(p: Player, type: string, data: unknown) {
+    if (type === 'look') {
+      const look = dress(data);
+      if (this.players.some((q) => q !== p && q.look.color === look.color)) look.color = p.look.color;
+      p.look = look;
+    } else if (type === 'ready') p.ready = data === true;
+    if (p.id !== this.host) return;
+    if (type === 'setting' && Array.isArray(data) && typeof data[0] === 'string' && Object.hasOwn(SETTINGS, data[0]) && Number.isFinite(data[1])) {
+      const key = data[0] as keyof Settings, { min, max, step } = SETTINGS[key];
+      this.settings[key] = Math.min(max, Math.max(min, min + Math.round((data[1] - min) / step) * step));
+    } else if (type === 'role' && Array.isArray(data) && SPECIAL.includes(data[0]) && isInt(data[1], 0, 3) && isInt(data[2], 0, 100)) {
+      this.roles[data[0] as SpecialRole] = [data[1], Math.round(data[2] / 10) * 10];
+    } else if (type === 'kick' && data !== p.id && typeof data === 'string') this.leave(data);
+    else if (type === 'start' && this.players.length >= MIN_PLAYERS && this.players.every((q) => q === p || q.ready)) this.start();
+  }
+
+  /** Everything a living player can do while walking around. */
+  private inPlay(p: Player, type: string, data: unknown) {
+    const alien = teamOf(p.role) === 'alien', { sabotage, hunt } = this;
+    if (type === 'vent') return this.useVent(p);
+    if (type === 'crawl') { // from one vent to another in the same network
+      const { vents } = this.level;
+      if (p.vent !== null && isInt(data, 0, vents.length - 1) && vents[data].net === vents[p.vent].net) Object.assign(p, { vent: data, x: vents[data].x, y: vents[data].y });
+      return;
+    }
+    if (p.vent !== null && type !== 'sabotage' && type !== 'doors') return; // nothing else works from inside a vent
     switch (type) {
-      case 'move': {
-        if (!Array.isArray(data) || data.length !== 3 || !isInt(data[0], 1, 2 ** 40) || !isInt(data[1], -100, 100) || !isInt(data[2], -100, 100)) return;
-        if (data[0] <= (p.inputs.at(-1)?.[0] ?? p.ack)) return;
-        p.inputs.push(data);
-        if (p.inputs.length > TICK) p.ack = p.inputs.shift()![0];
-        return;
-      }
-      case 'look': {
-        if (!lobby || !Array.isArray(data)) return;
-        const [color, hat] = data;
-        const others = this.players.filter((q) => q !== p);
-        if (isInt(color, 0, COLORS.length - 1) && !others.some((q) => q.color === color)) p.color = color;
-        if (isInt(hat, 0, HATS.length - 1) && !others.some((q) => q.hat === hat)) p.hat = hat;
-        return;
-      }
-      case 'setting': {
-        if (!host || !Array.isArray(data) || typeof data[0] !== 'string' || !Object.hasOwn(SETTINGS, data[0]) || !Number.isFinite(data[1])) return;
-        const key = data[0] as keyof Settings, { min, max, step } = SETTINGS[key];
-        this.settings[key] = Math.min(max, Math.max(min, min + Math.round((data[1] - min) / step) * step));
-        return;
-      }
-      case 'kick':
-        if (host && data !== id && typeof data === 'string') this.leave(data);
-        return;
-      case 'bot':
-        if (host && this.players.length < MAX_PLAYERS) this.add('', BOT_NAMES.find((n) => !this.players.some((q) => look(q.name) === look(n)))!, randomInt(COLORS.length), randomInt(HATS.length), true);
-        return;
-      case 'start':
-        if (host && this.players.length >= MIN_PLAYERS) this.start();
-        return;
-      case 'wrap': {
-        const target = this.players.find((q) => q.id === data);
-        if (!active || p.role !== 'saboteur' || this.now < p.tapeAt || !target || target.out || target.role === 'saboteur') return;
-        if (dist(p, target) > WRAP_RANGE + LAG || !canSee(p, target, WRAP_RANGE + LAG, this.sealed)) return;
-        Object.assign(target, { out: 'wrapped', watching: null, valve: -1 });
-        this.bodies.push({ id: target.id, x: target.x, y: target.y });
-        p.tapeAt = this.after(this.settings.tapeCooldown);
-        this.checkWin();
-        return;
-      }
-      case 'job': // opens a job by its place in the player's list, or -1 to leave it
-        p.openJob = isInt(data, 0, p.jobs.length - 1) && this.canDo(p, p.jobs[data]) ? data : -1;
-        p.openedAt = this.now;
-        if (p.openJob >= 0) this.halt(p);
-        return;
-      case 'jobDone': {
-        const job = p.jobs[p.openJob];
-        if (!job || data !== p.openJob || !this.canDo(p, job) || this.now - p.openedAt < MIN_JOB_TIME * 1000) return;
-        job.step++;
-        p.openJob = -1;
-        this.checkWin();
-        return;
-      }
-      case 'sabotage': {
-        if (!active || p.role !== 'saboteur' || this.sabotage || this.now < this.sabotageAt || !Array.isArray(data)) return;
-        const [kind, room] = data;
-        if (kind === 'power') this.sabotage = { kind };
-        else if (kind === 'boiler') this.sabotage = { kind, endsAt: this.after(BOILER_TIME), held: [false, false] };
-        else if (kind === 'shutters' && ROOM_IDS.includes(room)) this.shut(room);
-        return;
-      }
-      case 'fix':
-        if (active && this.sabotage?.kind === 'power' && dist(p, STATIONS.breaker) <= USE_RANGE + LAG) this.calm();
-        return;
-      case 'valve': // holds one of the two valves, or lets go with -1
-        p.valve = active && this.sabotage?.kind === 'boiler' && isInt(data, 0, 1) && dist(p, STATIONS[VALVES[data]]) <= USE_RANGE + LAG ? data : -1;
-        if (p.valve >= 0) this.halt(p);
-        return;
-      case 'watch': // turns the security screen to a corridor, or off with null
-        p.watching = active && isInt(data, 0, HALLS.length - 1) && dist(p, STATIONS.console) <= USE_RANGE + LAG ? data : null;
-        if (p.watching !== null) this.halt(p);
-        return;
-      case 'tunnel': {
-        if (!active || p.role !== 'saboteur' || this.now < p.tunnelAt) return;
-        const [from, to] = [...TUNNELS, ...TUNNELS.map(([a, b]) => [b, a])].sort((a, b) => dist(p, a[0]) - dist(p, b[0]))[0];
-        if (dist(p, from) > USE_RANGE + LAG) return;
-        this.halt(p);
-        Object.assign(p, { x: to.x, y: to.y, tunnelAt: this.after(TUNNEL_COOLDOWN) });
-        return;
-      }
-      case 'again':
-        p.seesOver = false;
-        return;
+      case 'kill': return this.kill(p, this.get(data as string));
       case 'report': {
-        const body = active && this.bodies.find((b) => dist(p, b) <= REPORT_RANGE + LAG && canSee(p, b, REPORT_RANGE + LAG, this.sealed));
+        const body = !hunt && this.bodies.filter((b) => this.sees(p, b, REPORT_RANGE + LAG)).sort((a, b) => dist(p, a) - dist(p, b))[0];
         if (body) this.meet(p, body.id);
         return;
       }
-      case 'buzz':
-        if (!active || p.buzzed || this.sabotage || dist(p, STATIONS.buzzer) > BUZZER_RANGE + LAG) return;
-        p.buzzed = true;
-        this.meet(p, null);
+      case 'button':
+        if (hunt || sabotage || p.buttons < 1 || this.now < this.buttonAt || dist(p, this.level.def.table) > BUTTON_RANGE + LAG) return;
+        p.buttons--;
+        return this.meet(p, null);
+      case 'sabotage':
+        if (!alien || hunt || sabotage || this.now < this.sabotageAt) return;
+        if (data === 'lights' || data === 'comms') this.sabotage = { kind: data };
+        else if (data === 'reactor') this.sabotage = { kind: data, endsAt: this.after(REACTOR_TIME), ok: [false, false] };
+        else if (data === 'oxygen') this.sabotage = { kind: data, endsAt: this.after(OXYGEN_TIME), ok: [false, false], code: String(randomInt(1000, 10_000)) };
+        if (data === 'comms') for (const q of this.players) if (teamOf(q.role) === 'crew') this.close(q); // their screens go dark
         return;
-      case 'vote':
-        if (this.phase === 'vote' && !p.out && !p.vote && (data === 'skip' || this.players.some((q) => q.id === data && !q.out))) p.vote = data as string;
+      case 'doors':
+        if (!alien || hunt || this.doors || this.now < this.doorsAt || typeof data !== 'string' || !this.level.roomIds.includes(data)) return;
+        return this.lockDoors(data);
+      case 'repair': // opens the light switches or the radio; anything else closes them
+        p.repair = (data === 'lights' || data === 'comms') && sabotage?.kind === data && this.near(p, data) ? data : null;
+        p.openedAt = this.now;
+        if (p.repair) this.halt(p);
         return;
-      case 'chat': {
-        const text = clean(data, CHAT_MAX), out = !!p.out;
-        // The living talk only in meetings; players who are out talk any time, to each other.
-        if (!text || lobby || this.now < p.chatAt || (!out && this.phase !== 'discuss' && this.phase !== 'vote')) return;
-        p.chatAt = this.after(0.8); // iPads wait a full second, but messages can arrive closer together
-        this.chat.push({ from: p.id, text, out });
-        if (this.chat.filter((line) => line.out === out).length > CHAT_KEPT) this.chat.splice(this.chat.findIndex((line) => line.out === out), 1);
+      case 'repaired':
+        if (p.repair && p.repair === sabotage?.kind && this.near(p, p.repair) && this.now - p.openedAt >= MIN_TASK_TIME * 1000) this.calm();
         return;
-      }
+      case 'pad': // holds one of the two reactor pads, or lets go
+        p.pad = sabotage?.kind === 'reactor' && isInt(data, 0, 1) && this.near(p, ['reactorA', 'reactorB'][data]) ? data : -1;
+        if (p.pad >= 0) this.halt(p);
+        return;
+      case 'code':
+        if (sabotage?.kind !== 'oxygen' || !Array.isArray(data) || !isInt(data[0], 0, 1) || data[1] !== sabotage.code || !this.near(p, ['oxygenA', 'oxygenB'][data[0]])) return;
+        sabotage.ok[data[0]] = true;
+        if (sabotage.ok.every(Boolean)) this.calm();
+        return;
+      case 'panel': return this.openPanel(p, data);
+      case 'watch':
+        if (p.panel === 'cameras' && isInt(data, 0, this.level.def.halls.length - 1)) p.watching = data;
     }
   }
 
-  /** The room behind jammed shutters, if any. */
-  private get sealed(): RoomId | null {
-    return this.sabotage?.kind === 'shutters' ? this.sabotage.room : null;
-  }
-
-  /** Stops a player where they are: steps still waiting in the queue are skipped. */
-  private halt(p: Player) {
-    p.ack = p.inputs.at(-1)?.[0] ?? p.ack;
-    p.inputs = [];
-  }
-
-  /** Drops the shutters of a room. Anyone standing in a doorway is moved to the nearest free tile. */
-  private shut(room: RoomId) {
-    this.sabotage = { kind: 'shutters', endsAt: this.after(SHUTTER_TIME), room };
-    for (const p of this.players) {
-      const x = Math.floor(p.x), y = Math.floor(p.y);
-      if (!blocksWalk(x, y, room)) continue;
-      const free: { x: number; y: number }[] = [];
-      for (let ty = y - 2; ty <= y + 2; ty++) for (let tx = x - 2; tx <= x + 2; tx++) if (!blocksWalk(tx, ty, room)) free.push({ x: tx + 0.5, y: ty + 0.5 });
-      const { x: nx, y: ny } = free.sort((a, b) => dist(p, a) - dist(p, b))[0];
-      Object.assign(p, { x: nx, y: ny });
+  private kill(p: Player, target?: Player) {
+    if (teamOf(p.role) !== 'alien' || !target || target.out || teamOf(target.role) === 'alien' || target.vent !== null) return;
+    if (this.now < p.killAt || this.hidden(p) || (this.hunt && this.now < this.hunt.startsAt)) return;
+    if (!this.sees(p, target, KILL_RANGES[this.settings.killRange] + LAG)) return;
+    p.killAt = this.after(this.hunt ? HIDE_KILL_COOLDOWN : this.settings.killCooldown);
+    if (this.now < target.shieldUntil) {
+      target.shieldUntil = 0;
+      return this.show(FX.shield, target);
     }
+    this.show(FX.kill, target);
+    // For the Detective: the three players who were closest, by how they looked. Shuffled, so the order says nothing.
+    const near = this.players.filter((q) => q !== target && !q.out).sort((a, b) => dist(a, target) - dist(b, target)).slice(0, 3).map((q) => q.shape ?? q.id);
+    const { id, x, y, role } = target;
+    this.bodies.push({ id, x, y, at: this.now, until: p.role === 'viper' ? this.after(DISSOLVE_TIME) : Infinity, near: shuffle(near) });
+    if (role === 'noisemaker') this.noise = { x, y, until: this.after(NOISE_TIME) };
+    this.close(target);
+    Object.assign(target, { out: 'killed', by: p.shape ?? p.id, announced: !!this.hunt });
+    this.promote(target);
+    this.checkWin();
   }
 
-  /** The sabotage is over, and the saboteurs have to wait before the next one. */
-  private calm() {
-    this.sabotage = null;
-    this.sabotageAt = this.after(this.settings.sabotageCooldown);
-    for (const p of this.players) p.valve = -1;
+  /** The first crewmates who are out become Guardian Angels, if the host allows any. */
+  private promote(p: Player) {
+    if (this.angels < 1 || teamOf(p.role) !== 'crew') return;
+    this.angels--;
+    Object.assign(p, { role: 'guardian', abilityAt: this.after(5), abilityUntil: 0, mark: null });
   }
 
-  /** Watches the valves and the clock of the running sabotage. */
-  private trouble() {
-    const s = this.sabotage;
-    if (!s || s.kind === 'power') return;
-    if (s.kind === 'boiler') {
-      s.held = VALVES.map((_, i) => this.players.some((p) => p.valve === i));
-      if (s.held.every(Boolean)) return this.calm();
-    }
-    if (this.now < s.endsAt) return;
-    if (s.kind === 'boiler') this.end('saboteur', 'The boiler blew up.');
-    else this.calm();
+  /** Aliens use vents freely. Engineers may stay for a while, and in Hide and Seek hiders may hide in them a few times. */
+  private useVent(p: Player) {
+    const seeker = this.hunt?.seeker === p.id, alien = teamOf(p.role) === 'alien';
+    if (p.vent !== null) return this.leaveVent(p);
+    if (seeker || this.hidden(p) || !(alien || (this.hunt ? p.ventsLeft > 0 : p.role === 'engineer' && this.now >= p.ventAt))) return;
+    const { vents } = this.level, i = vents.map((_, n) => n).sort((a, b) => dist(p, vents[a]) - dist(p, vents[b]))[0];
+    if (!this.sees(p, vents[i], VENT_RANGE + LAG)) return;
+    if (this.hunt) p.ventsLeft--;
+    this.show(FX.vent, vents[i]);
+    this.close(p);
+    Object.assign(p, { vent: i, x: vents[i].x, y: vents[i].y, ventUntil: alien ? 0 : this.after(this.hunt ? HIDER_VENT_STAY : VENT_STAY) });
+  }
+  private leaveVent(p: Player) {
+    Object.assign(p, { vent: null, ventUntil: 0, ventAt: this.after(p.role === 'engineer' ? VENT_COOLDOWN : 0) });
+    this.show(FX.vent, p);
   }
 
-  /** Working takes standing at the right machine; players who are out use a tablet instead. */
-  private canDo(p: Player, job: Job) {
-    return this.phase === 'play' && job.step < job.at.length && (!!p.out || dist(p, STATIONS[job.at[job.step]]) <= USE_RANGE + LAG);
+  private openPanel(p: Player, data: unknown) {
+    if (p.panel === 'vitals' && p.abilityUntil) Object.assign(p, { battery: Math.max(0, p.abilityUntil - this.now) / 1000, abilityUntil: 0 }); // the Scientist keeps what is left
+    p.panel = null;
+    if (this.sabotage?.kind === 'comms' && teamOf(p.role) === 'crew') return;
+    const here = (data === 'cameras' || data === 'vitals' || data === 'radar') && !!this.level.stations[data] && this.near(p, data);
+    if (here) p.panel = data as Panel;
+    else if (data === 'vitals' && p.role === 'scientist' && p.battery > 0) Object.assign(p, { panel: 'vitals', abilityUntil: this.after(p.battery) });
+    if (here) this.halt(p);
   }
 
-  /** Steps finished, steps in the whole order, and steps somebody is still here to do. Saboteurs' jobs are fake and never count. */
+  // ---- Tasks ----
+
+  /** Working takes standing at the right place. Ghosts have to fly there too. */
+  private canDo(p: Player, task?: Task) {
+    const comms = this.sabotage?.kind === 'comms' && teamOf(p.role) === 'crew';
+    return !!task && !comms && p.vent === null && task.step < task.at.length && this.near(p, task.at[task.step]);
+  }
+  private openTask(p: Player, data: unknown) { // by its place in the player's list, or -1 to leave it
+    p.openTask = isInt(data, 0, p.tasks.length - 1) && this.canDo(p, p.tasks[data]) ? data : -1;
+    p.openedAt = this.now;
+    if (p.openTask >= 0) this.halt(p);
+  }
+  private finishTask(p: Player, data: unknown) {
+    const task = p.tasks[p.openTask];
+    if (data !== p.openTask || !this.canDo(p, task) || this.now - p.openedAt < (task.type === 'scan' ? SCAN_TIME : MIN_TASK_TIME) * 1000) return;
+    task.step++;
+    p.openTask = -1;
+    if (p.role === 'scientist') p.battery += BATTERY_PER_TASK;
+    if (this.hunt && !p.out) this.hunt.endsAt -= TASK_BONUS * 1000;
+    this.checkWin();
+  }
+
+  /** Steps finished, steps in the whole list, and steps somebody is still here to do. The aliens' tasks are fake and never count. */
   private work() {
     let done = 0, all = 0, open = 0;
     for (const p of this.players) {
-      for (const job of p.role === 'worker' ? p.jobs : []) {
-        done += job.step;
-        all += job.at.length;
-        if (!p.gone) open += job.at.length - job.step;
+      for (const task of teamOf(p.role) === 'crew' ? p.tasks : []) {
+        done += task.step;
+        all += task.at.length;
+        if (!p.gone) open += task.at.length - task.step;
       }
     }
     return { done, all, open };
   }
 
+  /** Different tasks, each at one of its places. Wiring has two stops, and engines are fuelled from a can that is filled elsewhere. */
+  private taskList(): Task[] {
+    return shuffle(Object.keys(TASKS) as TaskType[]).slice(0, this.settings.tasks).map((type) => {
+      const places = shuffle(this.level.places(type));
+      const at = type === 'fuel' ? ['fuelA', places.find((id) => id !== 'fuelA')!] : places.slice(0, type === 'wiring' ? 2 : 1);
+      return { type, at, step: 0 };
+    });
+  }
+
+  // ---- Helpers for the rules ----
+
+  /** In range, with a clear line. Ghosts look through walls. */
+  sees(p: Player, at: Spot, range: number) {
+    return p.out ? dist(p, at) <= range : canSee(this.level, p, at, range, this.locked);
+  }
+  private near(p: Player, station: string) {
+    return this.sees(p, this.level.stations[station], USE_RANGE + LAG);
+  }
+  /** A Phantom who has vanished. */
+  hidden(p: Player) {
+    return p.role === 'phantom' && this.now < p.abilityUntil;
+  }
+  /** Something happened here that everyone in sight should see. */
+  show(kind: number, { x, y }: Spot) {
+    this.fx.push({ n: ++this.count, kind, x, y, until: this.now + 500 }); // long enough to survive a few lost messages
+  }
+  after(seconds: number) {
+    return this.now + seconds * 1000;
+  }
+  /** Stops a player where they are: steps still waiting in the queue are skipped. */
+  private halt(p: Player) {
+    p.ack = p.inputs.at(-1)?.[0] ?? p.ack;
+    p.inputs = [];
+  }
+  /** Ends whatever a player has open or is holding. */
+  private close(p: Player) {
+    this.openPanel(p, null);
+    Object.assign(p, { openTask: -1, repair: null, pad: -1 });
+    this.halt(p);
+  }
+
+  // ---- Sabotage ----
+
+  /** Locks a room for a while. Anyone standing in a doorway is moved to the nearest free tile. */
+  private lockDoors(room: string) {
+    this.doors = { room, until: this.after(DOOR_TIME) };
+    this.doorsAt = this.after(DOOR_TIME + DOOR_COOLDOWN);
+    const { level, locked } = this;
+    for (const p of this.players) {
+      const x = Math.floor(p.x), y = Math.floor(p.y);
+      if (p.out || !level.blocksWalk(x, y, locked)) continue;
+      const free: Spot[] = [];
+      for (let ty = y - 3; ty <= y + 3; ty++) for (let tx = x - 3; tx <= x + 3; tx++) if (!level.blocksWalk(tx, ty, locked)) free.push({ x: tx + 0.5, y: ty + 0.5 });
+      const spot = free.sort((a, b) => dist(p, a) - dist(p, b))[0];
+      Object.assign(p, { x: spot.x, y: spot.y });
+    }
+  }
+
+  /** The sabotage is over, and the aliens have to wait before the next one. */
+  private calm() {
+    this.sabotage = null;
+    this.sabotageAt = this.after(this.settings.sabotageCooldown);
+    for (const p of this.players) Object.assign(p, { pad: -1, repair: null });
+  }
+
+  /** Watches the pads and the clock of the running sabotage, and everything else that ends by itself. */
+  private timers() {
+    const s = this.sabotage;
+    if (s?.kind === 'reactor') {
+      s.ok = [0, 1].map((i) => this.players.some((p) => p.pad === i));
+      if (s.ok.every(Boolean)) this.calm();
+    }
+    if (this.sabotage && 'endsAt' in this.sabotage && this.now >= this.sabotage.endsAt) {
+      return this.end('alien', this.sabotage.kind === 'reactor' ? 'The reactor melted down.' : 'The oxygen ran out.');
+    }
+    if (this.doors && this.now >= this.doors.until) this.doors = null;
+    if (this.noise && this.now >= this.noise.until) this.noise = null;
+    this.bodies = this.bodies.filter((b) => this.now < b.until);
+    this.fx = this.fx.filter((f) => this.now < f.until);
+    for (const p of this.players) {
+      if (p.ventUntil && this.now >= p.ventUntil) this.leaveVent(p);
+      if (!p.abilityUntil || this.now < p.abilityUntil) continue;
+      if (p.role === 'scientist') this.openPanel(p, null);
+      else endAbility(this, p);
+    }
+    if (this.hunt && this.phase === 'play' && this.now >= this.hunt.endsAt) this.end('crew', 'Time is up, and somebody is still hiding.');
+  }
+
+  // ---- Winning ----
+
   /** Ends the round if somebody has won. */
   private checkWin() {
     if (this.phase === 'lobby') return;
-    const living = this.players.filter((p) => !p.out), saboteurs = living.filter((p) => p.role === 'saboteur').length, { done, all, open } = this.work();
-    if (!saboteurs) this.end('worker', 'Every saboteur is gone.');
-    else if (saboteurs >= living.length - saboteurs) this.end('saboteur', 'There are not enough workers left to stop them.');
-    else if (!open) this.end('worker', done < all ? 'Everyone still here has finished their jobs.' : 'The whole toy order is finished.');
+    const living = this.players.filter((p) => !p.out), aliens = living.filter((p) => teamOf(p.role) === 'alien').length, crew = living.length - aliens;
+    if (this.hunt) {
+      if (!aliens) this.end('crew', 'The seeker is gone.');
+      else if (!crew) this.end('alien', 'Everyone was found.');
+      return;
+    }
+    const { done, all, open } = this.work();
+    if (!aliens) this.end('crew', 'There is no alien left on board.');
+    else if (aliens >= crew) this.end('alien', 'There are not enough crewmates left to stop them.');
+    else if (!open) this.end('crew', done < all ? 'Everyone still here has finished their tasks.' : 'Every task is done.');
   }
 
   /** Everyone goes back to the lobby, where each player first sees how it ended. */
-  private end(winner: Role, why: string) {
-    this.over = { winner, why, cast: this.players.map(({ name, color, hat, role }) => ({ name, color, hat, role })) };
+  private end(winner: Team, why: string) {
+    this.over = { winner, why, hide: !!this.hunt, cast: this.players.map(({ id, name, look, role, out }) => ({ id, name, look, role, out })) };
     this.players = this.players.filter((p) => !p.gone);
-    for (const p of this.players) Object.assign(p, fresh(), { seesOver: true });
+    this.players.forEach((p, i) => Object.assign(p, fresh(), LOBBY.seat(i, this.players.length), { seesOver: true }));
     this.bodies = [];
     this.chat = [];
-    this.meeting = this.verdict = this.sabotage = null;
+    this.fx = [];
+    this.meeting = this.verdict = this.sabotage = this.doors = this.noise = this.hunt = null;
     this.enter('lobby', 0);
+  }
+
+  // ---- The course of a round ----
+
+  private start() {
+    const n = this.players.length, hide = this.settings.mode === 1;
+    const { roles, angels } = hide ? { roles: shuffle(this.players.map((_, i): Role => (i ? 'crewmate' : 'impostor'))), angels: 0 } : deal(n, alienCount(n, this.settings.aliens), this.roles);
+    this.enter('reveal', REVEAL_TIME); // from here on, `level` is the chosen map
+    this.angels = angels;
+    this.players.forEach((p, i) => {
+      Object.assign(p, fresh(), this.level.seat(i, n), equip(roles[i]), { role: roles[i], tasks: this.taskList(), buttons: hide ? 0 : this.settings.buttons, ventsLeft: hide ? this.settings.hiderVents : 0 });
+    });
+    this.hunt = hide ? { seeker: this.players[roles.indexOf('impostor')].id, startsAt: 0, endsAt: 0, left: n - 1 } : null;
+    this.bodies = [];
+    this.chat = [];
+    this.fx = [];
+    this.sabotage = this.doors = this.noise = null;
+  }
+
+  /** Everyone walks around, with full cooldowns. */
+  private play() {
+    this.meeting = this.verdict = null;
+    this.enter('play', 0);
+    if (this.hunt) {
+      this.hunt.startsAt = this.after(this.settings.hideTime);
+      this.hunt.endsAt = this.hunt.startsAt + this.settings.huntTime * 1000;
+    }
+    this.sabotageAt = this.after(this.settings.sabotageCooldown);
+    this.doorsAt = this.after(DOOR_COOLDOWN);
+    this.buttonAt = this.after(this.settings.buttonCooldown);
+    for (const p of this.players) {
+      p.killAt = this.after(this.hunt ? 0 : this.settings.killCooldown);
+      p.ventAt = p.role === 'engineer' ? this.after(10) : 0;
+      p.abilityAt = this.after(10);
+    }
   }
 
   private meet(caller: Player, body: string | null) {
     const news = this.players.filter((p) => p.out && !p.announced), living = this.players.filter((p) => !p.out);
     for (const p of news) p.announced = true;
     for (const p of this.players) {
-      Object.assign(p, { vote: null, openJob: -1, watching: null, valve: -1 });
-      this.halt(p);
+      this.close(p);
+      endAbility(this, p);
+      Object.assign(p, { vote: null, vent: null, ventUntil: 0, shieldUntil: 0 });
     }
-    this.sabotage = null;
-    living.forEach((p, i) => Object.assign(p, seat(i, living.length)));
+    this.sabotage = this.doors = this.noise = null;
+    living.forEach((p, i) => Object.assign(p, this.level.seat(i, living.length)));
     this.meeting = { caller: caller.id, body, news: news.map((p) => p.id) };
     this.bodies = [];
+    this.fx = [];
     this.chat = this.chat.filter((line) => line.out);
-    this.enter('discuss', this.settings.discussion);
+    if (this.settings.discussion) this.enter('discuss', this.settings.discussion);
+    else this.enter('vote', this.settings.voting);
   }
 
   private countVotes() {
     // Someone may have left since: neither their own vote nor votes for them count.
-    this.verdict = tally(this.players.flatMap((p) => (p.vote && !p.out && !this.get(p.vote)?.out ? [p.vote] : [])));
-    const removed = this.get(this.verdict.removed ?? '');
-    if (removed) Object.assign(removed, { out: 'removed', announced: true });
+    const votes = this.players.flatMap((p): [string, string][] => (p.vote && !p.out && !this.get(p.vote)?.out ? [[p.id, p.vote]] : []));
+    const { ejected, counts } = tally(votes.map(([, vote]) => vote)), out = this.get(ejected), confirm = !!this.settings.confirm;
+    if (out) Object.assign(out, { out: 'ejected', announced: true });
+    this.verdict = {
+      ejected, counts, votes: this.settings.anonymous ? null : votes,
+      role: confirm && out ? out.role : null,
+      left: confirm ? this.players.filter((p) => !p.out && teamOf(p.role) === 'alien').length : null,
+    };
+    if (out) this.promote(out);
     this.enter('result', RESULT_TIME);
   }
 
@@ -358,116 +535,125 @@ export class Game {
     }
   }
 
-  private after(seconds: number) {
-    return this.now + seconds * 1000;
-  }
-
   private enter(phase: Phase, seconds: number) {
     this.phase = phase;
     this.endsAt = seconds ? this.after(seconds) : 0;
+    this.changed = true;
   }
 
-  private start() {
-    const n = this.players.length;
-    // Saboteurs win when they equal the workers, so they must start as a clear minority.
-    const saboteurs = Math.min(this.settings.saboteurs || (n <= 6 ? 1 : 2), Math.ceil(n / 2) - 1);
-    shuffle(this.players).forEach((p, i) => Object.assign(p, fresh(), { role: i < saboteurs ? 'saboteur' : 'worker', jobs: this.jobList() }));
-    this.players.forEach((p, i) => Object.assign(p, seat(i, n)));
-    this.bodies = [];
-    this.chat = [];
-    this.enter('reveal', REVEAL_TIME);
+  private say(p: Player, data: unknown) {
+    const text = clean(data, CHAT_MAX), out = !!p.out;
+    // The living talk only in meetings. Players who are out talk any time, to each other.
+    if (!text || this.phase === 'lobby' || this.now < p.chatAt || (!out && this.phase !== 'discuss' && this.phase !== 'vote')) return;
+    p.chatAt = this.after(0.8); // the game waits a full second, but messages can arrive closer together
+    this.chat.push({ from: p.id, text, out });
+    if (this.chat.filter((line) => line.out === out).length > CHAT_KEPT) this.chat.splice(this.chat.findIndex((line) => line.out === out), 1);
   }
 
-  /** Different jobs, each at one of its places. */
-  private jobList(): Job[] {
-    const types = shuffle(Object.keys(JOBS) as JobType[]).slice(0, this.settings.jobs);
-    return types.map((type) => ({ type, at: JOBS[type].at[randomInt(JOBS[type].at.length)] as StationId[], step: 0 }));
-  }
-
-  /** Everyone walks again, with full cooldowns. */
-  private play() {
-    this.meeting = this.verdict = null;
-    this.enter('play', 0);
-    this.sabotageAt = this.after(this.settings.sabotageCooldown);
-    for (const p of this.players) if (p.role === 'saboteur') Object.assign(p, { tapeAt: this.after(this.settings.tapeCooldown), tunnelAt: this.after(TUNNEL_COOLDOWN) });
-  }
+  // ---- Time ----
 
   tick(dt: number) {
     this.now += dt;
     for (const p of [...this.players]) if (!p.connected && !p.gone && this.now >= p.awayUntil) this.leave(p.id);
     const voted = this.phase === 'vote' && this.players.every((p) => p.out || !p.connected || p.vote);
     if (voted || (this.endsAt && this.now >= this.endsAt)) this.next();
-    if (this.phase !== 'lobby' && ++this.ticks % 3 === 0) for (const p of this.players) this.bots.get(p.id)?.tick(this.viewFor(p), this.snapFor(p));
     for (const p of this.players) this.walk(p, dt);
-    this.trouble();
+    if (this.phase === 'play') this.timers();
   }
 
+  /** Takes the steps a player sent, but never faster than time allows. */
   private walk(p: Player, dt: number) {
     p.budget = Math.min(p.budget + (dt * TICK) / 1000, BURST);
+    const free = (this.phase === 'play' || this.phase === 'lobby') && p.vent === null, speed = this.phase === 'lobby' ? 1 : speedOf(p.id, this.settings, this.hunt, this.now);
     while (p.inputs.length && p.budget >= 1) {
       const [seq, dx, dy] = p.inputs.shift()!;
       p.ack = seq;
       p.budget--;
-      if (this.phase !== 'play' || p.out) continue;
-      step(p, dx / 100, dy / 100, this.settings.speed, this.sealed);
-      if (dx || dy) Object.assign(p, { watching: null, valve: -1 }); // walking away lets go of everything
+      if (!free) continue;
+      if (p.out) fly(this.level, p, dx / 100, dy / 100, speed);
+      else step(this.level, p, dx / 100, dy / 100, speed, this.locked);
+      if ((dx || dy) && (p.panel || p.pad >= 0 || p.repair)) { // walking away lets go of everything, except the Scientist's own screen
+        if (p.panel && !p.abilityUntil) this.openPanel(p, null);
+        Object.assign(p, { pad: -1, repair: null });
+      }
     }
   }
 
-  /** Slow-changing data for one player. This and snapFor are the only ways game data leaves the server. */
+  // ---- What players get to know. These two are the only ways game data leaves the server. ----
+
+  /** Slow-changing data for one player. */
   viewFor(v: Player): View {
-    const saboteur = v.role === 'saboteur', { done, all } = this.work();
+    const alien = teamOf(v.role) === 'alien', { done, all } = this.work(), dark = this.sabotage?.kind === 'comms' && !alien;
     return {
-      code: this.code, phase: this.phase, endsAt: this.endsAt, host: this.host, you: v.id, settings: this.settings,
-      players: this.players.map((p) => ({
-        id: p.id, name: p.name, color: p.color, hat: p.hat, bot: p.bot, connected: p.connected,
-        out: p.announced || v.out || p === v ? p.out : null,
-      })),
-      progress: all ? done / all : 0, // does not move when someone leaves: that would tell whether they were a worker
-      sabotage: this.sabotage,
+      code: this.code, phase: this.phase, endsAt: this.endsAt, host: this.host, you: v.id, settings: this.settings, roles: this.roles,
+      players: this.players.map((p) => ({ id: p.id, name: p.name, look: p.look, ready: p.ready, connected: p.connected, out: p.announced || v.out || p === v ? p.out : null })),
+      progress: dark ? -1 : all ? done / all : 0, // does not move when someone leaves: that would tell whether they were crew
+      sabotage: this.sabotage, doors: this.doors, noise: this.noise, buttonAt: this.buttonAt,
+      hunt: this.hunt && { ...this.hunt, left: this.players.filter((p) => !p.out && p.id !== this.hunt!.seeker).length },
       me: {
-        role: v.role, out: v.out, jobs: v.jobs,
-        mates: saboteur ? this.players.filter((p) => p !== v && p.role === 'saboteur').map((p) => p.id) : [],
-        buzzed: v.buzzed, watching: v.watching,
-        tapeAt: v.tapeAt, tunnelAt: v.tunnelAt, sabotageAt: saboteur ? this.sabotageAt : 0,
+        role: v.role, out: v.out, by: v.by, tasks: dark ? [] : v.tasks, buttons: v.buttons, watching: v.panel === 'cameras' ? v.watching : null, panel: v.panel,
+        mates: alien ? this.players.filter((p) => p !== v && teamOf(p.role) === 'alien').map((p) => p.id) : [],
+        killAt: alien ? v.killAt : 0, sabotageAt: alien ? this.sabotageAt : 0, doorsAt: alien ? this.doorsAt : 0,
+        ventAt: v.ventAt, abilityAt: v.abilityAt, abilityUntil: v.abilityUntil, mark: v.mark,
+        vent: v.vent, ventUntil: v.ventUntil, ventsLeft: v.ventsLeft, battery: v.battery, notes: v.notes,
       },
       meeting: this.meeting && { ...this.meeting, voted: this.phase === 'vote' ? this.players.filter((p) => p.vote).map((p) => p.id) : [] },
-      verdict: this.verdict && { ...this.verdict, role: this.settings.reveal ? this.get(this.verdict.removed ?? '')?.role ?? null : null },
+      verdict: this.verdict,
       chat: this.chat.filter((line) => !line.out || v.out),
       over: v.seesOver ? this.over : null,
     };
   }
 
-  /** Positions for one player, sent every tick: only what is in sight or on their security screen, or everything once they are out. */
+  /** Positions for one player: only what is in sight or on their security screen, or everything once they are out. */
   snapFor(v: Player): Snap {
-    const all = this.phase !== 'play' || !!v.out, range = sightOf(v.role, this.settings, this.sabotage), hall = v.watching === null ? null : HALLS[v.watching].rect;
-    const pack = (list: { x: number; y: number; i: number }[]) =>
-      list.filter((o) => all || (hall ? inRect(o.x, o.y, hall) : canSee(v, o, range, this.sealed))).flatMap((o) => [o.i, Math.round(o.x * 100), Math.round(o.y * 100)]);
-    return {
-      t: Math.round(this.now), ack: v.ack, x: v.x, y: v.y,
-      p: pack(this.players.flatMap((o, i) => (o === v || o.out ? [] : [{ x: o.x, y: o.y, i }]))),
-      b: pack(this.bodies.map(({ id, x, y }) => ({ x, y, i: this.players.findIndex((p) => p.id === id) }))),
+    const { level, locked, hunt } = this, playing = this.phase === 'play', all = !playing || !!v.out;
+    const hall = v.panel === 'cameras' ? level.def.halls[v.watching].rect : null, range = sightOf(v.role, this.settings, this.sabotage);
+    const blind = hunt?.seeker === v.id && this.now < hunt.startsAt; // the seeker counts with closed eyes
+    const inSight = (o: Spot) => all || (!blind && (hall ? inRect(o.x, o.y, hall) : canSee(level, v, o, range, locked)));
+    const index = (id: string) => this.players.findIndex((p) => p.id === id);
+    const spot = (o: Spot) => [Math.round(o.x * 100), Math.round(o.y * 100)];
+    const mate = teamOf(v.role) === 'alien';
+
+    const p = this.players.flatMap((o) => {
+      if (o === v || (o.out && (!v.out || o.gone))) return [];
+      const faded = this.hidden(o) || o.vent !== null;
+      if ((faded && !v.out && !(mate && o.vent === null && teamOf(o.role) === 'alien')) || !inSight(o)) return []; // the invisible are not even sent
+      const scanning = playing && !!this.settings.visual && !o.out && teamOf(o.role) === 'crew' && o.tasks[o.openTask]?.type === 'scan';
+      const flags = (scanning ? SCANNING : 0) | (faded ? FADED : 0) | (v.out && this.now < o.shieldUntil ? SHIELDED : 0) | (o.out ? GHOST : 0);
+      return [index(v.out ? o.id : o.shape ?? o.id), ...spot(o), flags]; // a disguise is only seen through by ghosts
+    });
+    const snap: Snap = {
+      t: Math.round(this.now), ack: v.ack, x: v.x, y: v.y, p,
+      b: this.bodies.filter(inSight).flatMap((b) => [index(b.id), ...spot(b), b.until < Infinity ? Math.round(((this.now - b.at) / (b.until - b.at)) * 100) : 0]),
+      e: this.fx.filter(inSight).flatMap((f) => [f.n, f.kind, ...spot(f)]),
     };
+    if (!playing) return snap;
+    if (v.panel === 'radar') {
+      const there = [...this.players.filter((o) => !o.out && o.vent === null && !this.hidden(o)), ...this.bodies].map((o) => level.roomAt(o));
+      snap.c = level.roomIds.map((room) => there.filter((r) => r === room).length);
+    }
+    if (v.panel === 'vitals') snap.v = this.players.map((o) => (!o.out ? 0 : o.out === 'left' ? 2 : 1));
+    if (v.trail && this.sabotage?.kind !== 'comms') {
+      const target = this.get(v.trail), at = target?.out ? this.bodies.find((b) => b.id === target.id) : target;
+      if (at) snap.k = spot(at);
+    }
+    if (hunt && !v.out) {
+      const hiders = this.players.filter((o) => !o.out && o.id !== hunt.seeker), seeker = this.get(hunt.seeker)!, final = this.now - (hunt.endsAt - FINAL_TIME * 1000);
+      if (v === seeker) {
+        if (final >= 0 && final % (PING_EVERY * 1000) < 1500) snap.k = hiders.flatMap(spot);
+      } else if (this.now >= hunt.startsAt) snap.d = [5, 9, 14, 20].filter((d) => dist(v, seeker) < d).length;
+    }
+    return snap;
   }
 }
 
 /**
- * Who the votes remove: whoever has the most, or nobody on a tie or when "skip" is on top.
+ * Who the votes eject: whoever has the most, or nobody on a tie or when "skip" is on top.
  * Counts are ordered by size, then name, so their order never hints at who voted for whom.
  */
-export function tally(votes: string[]): { removed: string | null; counts: [string, number][] } {
+export function tally(votes: string[]): { ejected: string | null; counts: [string, number][] } {
   const counts = new Map<string, number>();
   for (const vote of votes) counts.set(vote, (counts.get(vote) ?? 0) + 1);
   const ranked = [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)), [first, second] = ranked;
-  return { removed: first && first[0] !== 'skip' && first[1] !== second?.[1] ? first[0] : null, counts: ranked };
-}
-
-/** A fair shuffle nobody can predict from earlier results. */
-export function shuffle<T>(list: readonly T[]): T[] {
-  const out = [...list];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = randomInt(i + 1);
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
+  return { ejected: first && first[0] !== 'skip' && first[1] !== second?.[1] ? first[0] : null, counts: ranked };
 }

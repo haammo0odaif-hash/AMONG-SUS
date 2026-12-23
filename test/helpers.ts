@@ -1,13 +1,15 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { Client, type Room } from '@colyseus/sdk';
+import { io, type Socket } from 'socket.io-client';
 import { Game, type Player } from '../server/game.ts';
+import { equip } from '../server/roles.ts';
 import { REVEAL_TIME } from '../shared/constants.ts';
-import type { Snap, View } from '../shared/types.ts';
+import type { Look, Role, Snap, View } from '../shared/types.ts';
+
+const freePort = () => String(20000 + Math.floor(Math.random() * 20000));
 
 /** Starts the real server in its own process and waits until it answers. */
-export async function startServer(): Promise<{ url: string; proc: ChildProcess }> {
-  const port = 20000 + Math.floor(Math.random() * 20000);
-  const proc = spawn(process.execPath, ['server/index.ts'], { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] });
+export async function startServer(env: Record<string, string> = {}): Promise<{ url: string; proc: ChildProcess }> {
+  const port = freePort(), proc = spawn(process.execPath, ['server/index.ts'], { env: { ...process.env, PORT: port, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise<void>((resolve, reject) => {
     proc.stdout!.on('data', (d) => String(d).includes('is running') && resolve());
     proc.on('exit', (code) => reject(new Error(`server exited with ${code}`)));
@@ -15,19 +17,19 @@ export async function startServer(): Promise<{ url: string; proc: ChildProcess }
   return { url: `http://localhost:${port}`, proc };
 }
 
-/** Runs the real server inside this process, so a test can stage a scene through the room's Game. */
+/** Runs the real server inside this process, so a test can stage a scene through the room's Game. Its clock runs fast. */
 export async function hostServer() {
-  process.env.PORT = String(20000 + Math.floor(Math.random() * 20000));
+  process.env.PORT = freePort();
+  const real = performance.now.bind(performance);
+  performance.now = () => real() * 50; // rate limits count these seconds
   await import('../server/index.ts');
-  const { matchMaker } = await import('@colyseus/core');
-  const room = (code: string) => matchMaker.getLocalRoomById(code) as unknown as { game: Game; maxMessagesPerSecond: number; tick(dt: number): void };
+  const { rooms } = await import('../server/rooms.ts');
   return {
     url: `http://localhost:${process.env.PORT}`,
-    game: (code: string) => room(code).game,
+    game: (code: string) => rooms.get(code)!.game,
     /** Lets a room live through a tenth of a second right now, sending everything it normally would. */
     async hurry(code: string) {
-      room(code).maxMessagesPerSecond = Infinity; // it counts real seconds
-      for (let i = 0; i < 3; i++) room(code).tick(1000 / 30);
+      for (let i = 0; i < 3; i++) rooms.get(code)?.tick(1000 / 30);
       await new Promise((r) => setImmediate(r));
     },
   };
@@ -41,29 +43,40 @@ export const until = async (check: () => unknown, what: string, ms = 5000) => {
 
 /** A bare client over a real socket that remembers everything it was sent. */
 export class Tester {
-  room!: Room;
+  socket!: Socket;
   view!: View;
   snap!: Snap;
   frames: string[] = [];
-  closed = 0;
+  closed = ''; // why the server hung up
   at = 0; // when this attempt to connect began
   key: string;
   constructor(key = Math.random().toString(36).slice(2).padEnd(16, 'x')) {
     this.key = key;
   }
-  async enter(url: string, code: string, name: string, color = 0, hat = 0) {
-    const me = { key: this.key, name, color, hat, at: this.at }, client = new Client(url);
-    this.room = await (code ? client.joinById(code, me) : client.create('night', me));
-    this.room.reconnection.enabled = false;
-    this.closed = 0;
-    this.room.onMessage('*', (type, data) => {
-      this.frames.push(JSON.stringify([type, data]));
-      if (type === 'view') this.view = (data as [number, View])[1];
-      if (type === 'snap') this.snap = data as Snap;
+  connect(url: string, transports = ['websocket']) {
+    this.socket = io(url, { forceNew: true, reconnection: false, transports });
+    this.closed = '';
+    this.socket.onAny((type: string, ...data: unknown[]) => {
+      this.frames.push(JSON.stringify([type, ...data]));
+      if (type === 'view') this.view = data[1] as View;
+      if (type === 'snap') this.snap = data[0] as Snap;
+      if (type === 'closed') this.closed = data[0] as string;
     });
-    this.room.onLeave((c) => (this.closed = c));
+    return this;
+  }
+  ask(event: string, data: object = {}) {
+    return this.socket.timeout(5000).emitWithAck(event, data);
+  }
+  /** Joins the room with this code, or opens one. */
+  async enter(url: string, code: string, name: string, look: Partial<Look> = {}) {
+    this.connect(url);
+    const { error } = await this.ask(code ? 'join' : 'create', { code, key: this.key, name, look, at: this.at });
+    if (error) throw new Error(error);
     await until(() => this.view, 'the first view');
     return this;
+  }
+  send(type: string, data: unknown = 0) {
+    this.socket.emit('act', type, data);
   }
   /** What everyone sees about the player with this name. */
   see(name: string) {
@@ -71,10 +84,11 @@ export class Tester {
   }
 }
 
-/** A room with `n` human players, for tests that need no network. */
+/** A room with `n` players who are ready, for tests that need no network. */
 export function lobby(n: number) {
-  const game = new Game('TEST');
-  const ids = Array.from({ length: n }, (_, i) => game.join({ key: `key-of-player-${i}-xxx`, name: `P${i}`, color: i, hat: i }));
+  const game = new Game('TESTER');
+  const ids = Array.from({ length: n }, (_, i) => game.join({ key: `key-of-player-${i}-xxx`, name: `P${i}`, look: { color: i } }));
+  for (const id of ids) game.handle(id, 'ready', true);
   return { game, p: ids.map((id) => game.get(id)!) as Player[] };
 }
 
@@ -83,13 +97,27 @@ export function run(game: Game, seconds: number) {
   for (let i = 0; i < Math.round(seconds * 30); i++) game.tick(1000 / 30);
 }
 
-/** Starts a round with player 0 as the only saboteur (and 1 too, if asked), everyone far apart. */
-export function round(n = 4, saboteurs = 1) {
+/** Places on the Spaceship, each in another room or hallway, with free floor to the right. */
+const APART = [[10.5, 8.5], [36.5, 8.5], [50.5, 8.5], [7.5, 16.5], [18.5, 18.5], [38.5, 18.5], [56.5, 19.5], [7.5, 30.5], [26.5, 33.5], [48.5, 34.5], [12.5, 22.5], [31.5, 23.5], [52.5, 24.5], [20.5, 6.5], [43.5, 23.5]];
+export const apart = (p: Player[]) => p.forEach((q, i) => Object.assign(q, { x: APART[i][0], y: APART[i][1] }));
+
+/** Starts a round on the Spaceship with these roles (the first is an Impostor, everyone else a Crewmate), all far apart. */
+export function round(n = 5, roles: Role[] = ['impostor']) {
   const { game, p } = lobby(n);
   game.handle(p[0].id, 'start', 0);
-  p.forEach((q, i) => (q.role = i < saboteurs ? 'saboteur' : 'worker'));
+  p.forEach((q, i) => Object.assign(q, { role: roles[i] ?? 'crewmate' }, equip(roles[i] ?? 'crewmate')));
+  game.angels = 0;
   run(game, REVEAL_TIME + 0.1);
-  p.forEach((q, i) => Object.assign(q, { x: 18 + i * 3, y: i % 2 ? 11 : 28 }));
-  const near = (a: Player, b: Player, d = 0.9) => Object.assign(a, { x: b.x + d, y: b.y });
-  return { game, p, near };
+  apart(p);
+  const near = (a: Player, b: { x: number; y: number }, d = 0.9) => Object.assign(a, { x: b.x + d, y: b.y });
+  /** Moves someone to a station, vent or other place by name. */
+  const go = (a: Player, station: string) => Object.assign(a, game.level.stations[station]);
+  const act = (a: Player, type: string, data: unknown = 0) => game.handle(a.id, type, data);
+  /** The alien takes someone out, whatever the cooldown says. */
+  const kill = (by: Player, target: Player) => {
+    by.killAt = 0;
+    near(by, target);
+    act(by, 'kill', target.id);
+  };
+  return { game, p, near, go, act, kill };
 }
