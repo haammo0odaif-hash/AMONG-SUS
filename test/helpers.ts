@@ -17,11 +17,11 @@ export async function startServer(env: Record<string, string> = {}): Promise<{ u
   return { url: `http://localhost:${port}`, proc };
 }
 
-/** Runs the real server inside this process, so a test can stage a scene through the room's Game. Its clock runs fast. */
-export async function hostServer() {
+/** Runs the real server inside this process, so a test can stage a scene through the room's Game. Its clock runs fast, unless `speed` says otherwise. */
+export async function hostServer(speed = 50) {
   process.env.PORT = freePort();
   const real = performance.now.bind(performance);
-  performance.now = () => real() * 50; // rate limits count these seconds
+  performance.now = () => real() * speed; // rate limits count these seconds
   await import('../server/index.ts');
   const { rooms } = await import('../server/rooms.ts');
   return {

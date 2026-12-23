@@ -1,4 +1,4 @@
-import type { Role, TaskType, Team } from './types.ts';
+import type { Look, Role, TaskType, Team } from './types.ts';
 
 export const TICK = 30; // server steps and movement steps per second
 export const SEND_EVERY = 2; // positions go out every second step, so 15 times a second
@@ -72,6 +72,12 @@ export const VISORS = ['Clear', 'Gold mirror', 'Sunglasses', 'Goggles', 'Star sh
 export const PETS = ['No pet', 'Robo dog', 'Blob', 'Mini UFO', 'Moon rock', 'Space cat', 'Little star'];
 /** How many choices each part of a look has. */
 export const WARDROBE = { color: COLORS.length, hat: HATS.length, skin: SKINS.length, visor: VISORS.length, pet: PETS.length };
+/** Turns anything, such as what a client sent or an old version saved, into a valid look. */
+export function dress(wanted: unknown): Look {
+  const from = (wanted && typeof wanted === 'object' ? wanted : {}) as Record<string, unknown>;
+  const pick = (value: unknown, n: number) => (Number.isInteger(value) && (value as number) >= 0 && (value as number) < n ? (value as number) : 0);
+  return Object.fromEntries(Object.entries(WARDROBE).map(([part, n]) => [part, pick(from[part], n)])) as unknown as Look;
+}
 
 interface Setting { label: string; def: number; min: number; max: number; step: number; unit?: string; names?: string[]; group: 'game' | 'crew' | 'alien' | 'meeting' | 'hide' }
 
@@ -100,6 +106,9 @@ export const SETTINGS = {
   hiderVents: { label: 'Vents per hider', def: 2, min: 0, max: 5, step: 1, group: 'hide' },
 } satisfies Record<string, Setting>;
 export type Settings = Record<keyof typeof SETTINGS, number>;
+
+/** How many aliens there are: the host's choice or a fitting number, but always fewer than half, because they win when they are half. */
+export const alienCount = (players: number, wanted: number) => Math.min(wanted || (players <= 6 ? 1 : players <= 11 ? 2 : 3), Math.ceil(players / 2) - 1);
 
 export const teamOf = (role: Role): Team => ROLES[role].team;
 /** Every role: what the player reads about it. */

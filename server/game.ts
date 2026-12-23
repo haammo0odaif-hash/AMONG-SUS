@@ -1,15 +1,14 @@
 import { randomInt } from 'node:crypto';
 import {
-  BATTERY_PER_TASK, BUTTON_RANGE, CHAT_MAX, COLORS, defaultRoles, defaultSettings, DISSOLVE_TIME, DOOR_COOLDOWN, DOOR_TIME, FADED, FINAL_TIME, FX, GHOST, HIDE_KILL_COOLDOWN,
+  alienCount, BATTERY_PER_TASK, BUTTON_RANGE, CHAT_MAX, COLORS, defaultRoles, defaultSettings, DISSOLVE_TIME, DOOR_COOLDOWN, DOOR_TIME, dress, FADED, FINAL_TIME, FX, GHOST, HIDE_KILL_COOLDOWN,
   HIDER_VENT_STAY, KILL_RANGES, LAG, MAX_PLAYERS, MIN_PLAYERS, MIN_TASK_TIME, NAME_MAX, NOISE_TIME, OXYGEN_TIME, PING_EVERY, REACTOR_TIME, RECONNECT_TIME, REPORT_RANGE, RESULT_TIME,
   REVEAL_TIME, SCAN_TIME, SCANNING, SETTINGS, SHIELDED, SPECIAL, type Settings, type SpecialRole, TASK_BONUS, TASKS, teamOf, TICK, USE_RANGE, VENT_COOLDOWN, VENT_RANGE, VENT_STAY,
-  WARDROBE,
 } from '../shared/constants.ts';
 import { dist, inRect, type Level, type Spot } from '../shared/level.ts';
 import { LEVELS, LOBBY } from '../shared/maps/index.ts';
 import { canSee, fly, sightOf, speedOf, step } from '../shared/move.ts';
 import type { ChatLine, Hunt, Look, Note, Out, Over, Panel, Phase, Role, Sabotage, Snap, Task, TaskType, Team, Verdict, View } from '../shared/types.ts';
-import { alienCount, deal, endAbility, equip, shuffle, useAbility } from './roles.ts';
+import { deal, endAbility, equip, shuffle, useAbility } from './roles.ts';
 
 const BURST = 10; // movement steps a player may catch up on after a network hiccup
 const CHAT_KEPT = 40; // lines each group of readers can scroll back through
@@ -50,12 +49,6 @@ const clean = (text: unknown, max: number) =>
 
 /** What a nickname looks like: differences in case or in invisible characters do not make it another one. */
 const plain = (name: string) => name.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '').toLowerCase();
-
-/** Turns anything a client sent into a valid look. */
-function dress(wanted: unknown): Look {
-  const from = (wanted && typeof wanted === 'object' ? wanted : {}) as Record<string, unknown>;
-  return Object.fromEntries(Object.entries(WARDROBE).map(([part, n]) => [part, isInt(from[part], 0, n - 1) ? from[part] : 0])) as unknown as Look;
-}
 
 interface Body extends Spot { id: string; at: number; until: number; near: string[] }
 

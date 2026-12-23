@@ -17,9 +17,6 @@ export function shuffle<T>(list: readonly T[]): T[] {
   return out;
 }
 
-/** How many aliens there are: the host's choice or a fitting number, but always fewer than half, because they win when they are half. */
-export const alienCount = (players: number, wanted: number) => Math.min(wanted || (players <= 6 ? 1 : players <= 11 ? 2 : 3), Math.ceil(players / 2) - 1);
-
 /**
  * Gives every player of a round a role. First the aliens are drawn. Then each special role rolls its chance once for every
  * player it may have, and the roles that came up are handed out in random order. Everyone else is a Crewmate or an Impostor.

@@ -42,7 +42,7 @@ test('Hide and Seek ends on every map, and either side can win', () => {
 
 test('players sending anything at any time never break a round or learn a role', () => {
   const types = ['move', 'look', 'ready', 'setting', 'role', 'kick', 'start', 'kill', 'report', 'button', 'vent', 'crawl', 'task', 'taskDone', 'sabotage', 'doors', 'repair', 'repaired', 'pad', 'code', 'panel', 'watch', 'ability', 'again', 'vote', 'chat', 'toString'];
-  const seen = new Set<string>(), anyRole = new RegExp(`"(${Object.keys(ROLES).join('|')})"`);
+  const seen = new Set<string>(), kinds = ['lights', 'reactor', 'oxygen', 'comms'], anyRole = new RegExp(`"(${Object.keys(ROLES).join('|')})"`);
   for (let r = 0; r < 30; r++) {
     const { game, p } = lobby(4 + (r % 12)), rooms = () => game.level.roomIds;
     let seq = 0;
@@ -63,6 +63,16 @@ test('players sending anything at any time never break a round or learn a role',
       if (i % 9 === 0 && game.phase === 'play' && !q.out && q.vent === null) {
         const { x, y } = pick([...Object.values(level.stations), ...level.vents, pick(p)]);
         if (!level.blocksWalk(Math.floor(x), Math.floor(y))) Object.assign(q, { x, y });
+      }
+      if (i % 50 === 0 && game.phase === 'play') { // random input alone hardly ever gets as far as a sabotage or a victim
+        const alien = p.find((o) => teamOf(o.role) === 'alien' && !o.out && o.vent === null), prey = pick(p);
+        if (alien && r % 2) {
+          game.handle(alien.id, 'sabotage', kinds[0]);
+          if (game.sabotage?.kind === kinds[0]) kinds.push(kinds.shift()!); // each kind gets its turn
+        } else if (alien && !prey.out) {
+          Object.assign(alien, { x: prey.x, y: prey.y });
+          game.handle(alien.id, 'kill', prey.id);
+        }
       }
       game.handle(q.id, pick(types), pick(values)());
       if (i % 4 === 0) run(game, pick([0.04, 0.5]));

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DISSOLVE_TIME, FADED, FX, GHOST, KILL_RANGES, NOISE_TIME, RECONNECT_TIME, SHIELDED, SHIFT_TIME, SPECIAL, teamOf, VANISH_TIME, VENT_STAY } from '../shared/constants.ts';
+import { alienCount, DISSOLVE_TIME, FADED, FX, GHOST, KILL_RANGES, NOISE_TIME, RECONNECT_TIME, SHIELDED, SHIFT_TIME, SPECIAL, teamOf, VANISH_TIME, VENT_STAY } from '../shared/constants.ts';
 import type { Role, Snap } from '../shared/types.ts';
-import { alienCount, deal } from '../server/roles.ts';
+import { deal } from '../server/roles.ts';
 import { lobby, round, run } from './helpers.ts';
 
 const none = Object.fromEntries(SPECIAL.map((role) => [role, [0, 0]])) as Record<(typeof SPECIAL)[number], [number, number]>;
