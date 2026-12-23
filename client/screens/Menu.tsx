@@ -7,7 +7,7 @@ import { Logo } from './Backdrop.tsx';
 const STATUS = {
   checking: ['bg-haze', 'Looking for the game server…'],
   asleep: ['bg-sun', 'Waking up the game server. This takes about a minute.'],
-  offline: ['bg-stop', 'No internet connection.'],
+  offline: ['bg-stop', 'No connection. Check your Wi-Fi.'],
   online: ['bg-go', 'Game server online'],
 } as const;
 

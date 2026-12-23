@@ -1,7 +1,7 @@
 /**
  * Four iPads, each in a browser of its own, meet in one lobby and play two classic rounds and Hide and Seek, using
- * nothing but touches. One of them is locked for 10 seconds on the way. The server runs inside this process, so the
- * script can look up where everyone stands, and skip the waiting.
+ * nothing but touches. On the way one of them is locked for 10 seconds, one reloads the page, and one starts without
+ * internet. The server runs inside this process, so the script can look up where everyone stands, and skip the waiting.
  */
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
@@ -117,6 +117,15 @@ async function ending(winners: Ipad[], why: RegExp) {
 }
 
 try {
+  // ---- The Home Screen app: its files are stored, so it opens without internet and says what is missing ----
+  await host.page.waitForFunction(() => navigator.serviceWorker.controller);
+  await host.context.setOffline(true);
+  await host.page.reload();
+  await shows(host, /No connection/);
+  await host.context.setOffline(false);
+  await shows(host, /Game server online/);
+  say('the app opens without internet, and finds the server again');
+
   // ---- Lobby: the host opens a public room, and the others come in through the list, a link and the code ----
   const [, , linked, typing] = ipads, listed = ipads[1];
   const introduce = async (ipad: Ipad, color: string) => {
@@ -226,6 +235,12 @@ try {
     await until(() => !game.sabotage, 'the reactor to cool down');
     await all((ipad) => ipad.fingers.lift(), [left, right]);
     say('two iPads held the reactor pads together');
+    const { id, role } = me(third);
+    await third.page.reload();
+    await until(() => me(third).connected, 'the reloaded page to come back', 9000);
+    await third.page.waitForSelector(STICK);
+    assert.deepEqual([me(third).id, me(third).role], [id, role]);
+    say('a page reloaded in the middle of a round got its seat back');
     const { table } = game.level.def;
     skip(game.settings.buttonCooldown);
     await walk(third, { x: table.x - 2.5, y: table.y });
@@ -272,9 +287,9 @@ try {
   await tap(host, 'Leave');
   await host.page.locator('dialog button', { hasText: 'Leave' }).last().tap();
   await host.page.getByRole('navigation', { name: 'Main menu' }).waitFor();
-  await button(ipads[1], 'Start Game').waitFor();
-  assert.equal(game.players.length, 3);
-  for (const { name, errors } of ipads) assert.deepEqual(errors.filter((e) => !/WebSocket|ERR_NETWORK|ERR_CONNECTION|ERR_TIMED_OUT|Failed to fetch/.test(e)), [], `errors on ${name}'s iPad`);
+  await until(() => game.players.length === 3, 'the host to be gone');
+  await button(ipads.find((ipad) => me(ipad)?.id === game.host)!, 'Start Game').waitFor(); // they joined at the same moment, so any of them can be next
+  for (const { name, errors } of ipads) assert.deepEqual(errors.filter((e) => !/WebSocket|ERR_INTERNET|ERR_NETWORK|ERR_CONNECTION|ERR_TIMED_OUT|Failed to fetch/.test(e)), [], `errors on ${name}'s iPad`);
   say('the host left, and the next player runs the lobby');
 } catch (e) {
   await fail(e);

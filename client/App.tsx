@@ -34,8 +34,8 @@ function Waiting() {
     <div className="screen middle touch z-20 bg-night/70">
       <div role="status" className="panel grid max-w-xl justify-items-center gap-4 p-8 text-center text-xl">
         <i className="size-16 animate-spin rounded-full border-8 border-line border-t-sun" />
-        <h2 className="title text-4xl">{resuming ? 'Reconnecting…' : server === 'offline' ? 'No internet connection' : server === 'asleep' ? 'Waking up the server…' : 'Connecting…'}</h2>
-        <p>{resuming ? 'Your seat is saved for 30 seconds.' : server === 'asleep' ? 'It falls asleep when nobody plays. This takes about a minute, but only for the first player.' : 'Just a moment.'}</p>
+        <h2 className="title text-4xl">{resuming ? 'Reconnecting…' : server === 'offline' ? 'No connection' : server === 'asleep' ? 'Waking up the server…' : 'Connecting…'}</h2>
+        <p>{resuming ? 'Your seat is saved for 30 seconds.' : server === 'offline' ? 'Check your Wi-Fi. This goes on by itself once you are connected.' : server === 'asleep' ? 'It falls asleep when nobody plays. This takes about a minute, but only for the first player.' : 'Just a moment.'}</p>
         {!resuming && <Button tone="red" onClick={cancelEntering}>Cancel</Button>}
       </div>
     </div>

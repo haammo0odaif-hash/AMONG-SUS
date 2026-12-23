@@ -33,12 +33,12 @@ export function Meeting({ v }: { v: View }) {
       </header>
       <div className="grid min-h-0 grow grid-cols-[1fr_23rem] gap-3 portrait:grid-cols-1 portrait:grid-rows-[1fr_24rem]">
         <section className="panel flex min-h-0 flex-col gap-3 p-3.5">
-          <div role="group" aria-label="Players" className="scroll touch grid min-h-0 grow auto-rows-fr grid-cols-3 gap-2.5">
+          <div role="group" aria-label="Players" className="scroll touch grid min-h-0 grow auto-rows-[minmax(4.75rem,8rem)] grid-cols-3 content-center-safe gap-2.5">
             {v.players.map((p) => {
               const mark = p.id === v.you ? 'you' : !p.connected && !p.out ? 'reconnecting…' : v.me.mates.includes(p.id) ? 'alien, like you' : p.id === caller ? 'called this' : '';
               return (
                 <button key={p.id} type="button" disabled={!canVote || !!p.out} aria-pressed={choice === p.id} onClick={pick(p.id)}
-                  className={`tile relative !flex min-h-19 min-w-0 items-center gap-2.5 px-2.5 text-left ${p.out ? '!opacity-45' : '!opacity-100'}`}>
+                  className={`tile relative !flex min-w-0 items-center gap-2.5 px-2.5 text-left ${p.out ? '!opacity-45' : '!opacity-100'}`}>
                   <Head look={p.look} className="size-14 shrink-0" />
                   <span className="min-w-0 leading-tight"><b className="block truncate text-xl" dir="auto">{p.name}</b><span className={`text-base ${v.me.mates.includes(p.id) ? 'text-[#ff9aa1]' : 'text-haze'}`}>{p.out ? FATE[p.out] : mark}</span></span>
                   {p.id === caller && <Icon name="megaphone" className="absolute right-1 bottom-0.5 size-7" />}
