@@ -72,7 +72,7 @@ const SOUNDS = {
   snap: () => { puff(1700, 0, 0.05, 1.1); note('triangle', 500, 760, 0, 0.16, 0.45); },
   wrong: () => { note('square', 190, 130, 0, 0.22, 0.16); note('triangle', 230, 140, 0, 0.24, 0.6); },
   scan: () => note('sine', 500, 900, 0, 0.5, 0.18),
-  pour: () => puff(500 + Math.random() * 500, 0, 0.18, 0.5, 3),
+  pour: () => puff(500 + Math.random() * 500, 0, 0.18, 1.4, 3),
   done: () => tune([523, 659, 784, 1047], 0.08, 0.3, 0.3),
   // Alarms
   siren: () => { for (const [f, at] of [[587, 0], [440, 0.32]]) { note('sawtooth', f, f * 0.97, at, 0.3, 0.09); note('triangle', f / 2, f / 2, at, 0.3, 0.3); } },

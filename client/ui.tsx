@@ -21,6 +21,12 @@ export const Pet = ({ pet, className = 'h-16' }: { pet: number; className?: stri
 /** One piece of clothing on its own. */
 export const Drawing = ({ id, parts, view, className }: { id: string; parts: readonly Part[]; view: string; className: string }) => <Picture id={id} parts={() => parts} view={view} className={className} />;
 
+/** Everything works on an upright iPad too, but sideways shows more. */
+export const TurnHint = () => (
+  <p className="glass hidden items-center gap-3 px-4 py-1.5 text-base pointer-coarse:portrait:flex">
+    <svg viewBox="0 0 32 32" className="size-8 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="15" width="24" height="14" rx="3" /><path d="M9 10A13 13 0 0 1 26 10M26 4V10H20" /></svg>Turn your iPad sideways to see more.
+  </p>);
+
 // ---- Buttons ----
 type Tone = 'yellow' | 'blue' | 'green' | 'red' | 'dark';
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> { tone?: Tone; icon?: IconName; big?: boolean }

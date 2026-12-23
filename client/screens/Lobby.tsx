@@ -4,7 +4,7 @@ import type { View } from '../../shared/types.ts';
 import { Joystick } from '../hud/Joystick.tsx';
 import { openPopup } from '../nav.ts';
 import { act } from '../net.ts';
-import { Button, Head, Icon } from '../ui.tsx';
+import { Button, Head, Icon, TurnHint } from '../ui.tsx';
 
 /** The launch bay: everyone walks around until the host starts. The world is drawn into the free space, `#bay`. */
 export function Lobby({ v }: { v: View }) {
@@ -25,6 +25,7 @@ export function Lobby({ v }: { v: View }) {
         <button type="button" className="glass flex min-h-16 items-center gap-3 px-4 text-left leading-tight" onClick={() => openPopup({ kind: 'settings' })} aria-label="Game settings">
           <span><b className="block text-lg">{SETTINGS.map.names[v.settings.map]}</b><span className="text-haze">{SETTINGS.mode.names[v.settings.mode]}, {SETTINGS.open.names[v.settings.open].toLowerCase()}</span></span><Icon name="gear" className="size-10" />
         </button>
+        <TurnHint />
       </header>
       <div className="flex min-h-0 grow gap-3 portrait:flex-col">
         <section aria-label="Players" className={`panel flex max-h-[calc(100%-13rem)] shrink-0 flex-col self-start !rounded-2xl p-2.5 portrait:max-h-none portrait:w-full ${full ? 'w-[27rem]' : 'w-68'}`}>

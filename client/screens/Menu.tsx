@@ -1,4 +1,4 @@
-import { Astronaut, Button, Icon, Pet } from '../ui.tsx';
+import { Astronaut, Button, Icon, Pet, TurnHint } from '../ui.tsx';
 import { asSomebody, go } from '../nav.ts';
 import { enter, net } from '../net.ts';
 import { saved, useStore } from '../store.ts';
@@ -32,6 +32,7 @@ export function Menu() {
         <div className="flex flex-col items-center gap-2">
           <p className="title text-2xl">Find • Complete • Survive</p>
           <ServerStatus />
+          <TurnHint />
         </div>
       </section>
       <nav aria-label="Main menu" className="flex w-[26rem] shrink-0 flex-col gap-3.5">

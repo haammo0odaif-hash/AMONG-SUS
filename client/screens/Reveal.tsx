@@ -11,7 +11,7 @@ export function Reveal({ v }: { v: View }) {
   const mine = v.players.find((p) => p.id === v.you)!, { role, mates } = v.me, { name, blurb, how } = ROLES[role], seeker = v.players.find((p) => p.id === v.hunt?.seeker);
   const partners = v.players.filter((p) => mates.includes(p.id)).map((p) => p.name), aliens = alienCount(v.players.length, v.settings.aliens);
   return (
-    <main className="screen grid place-items-center">
+    <main className="screen middle">
       <section className="panel animate-pop grid w-[52rem] max-w-full justify-items-center gap-3 p-8 text-center">
         <p className="text-2xl text-haze">{v.hunt ? 'Hide and Seek' : `Welcome aboard the ${SETTINGS.map.names[v.settings.map]}`}</p>
         {v.hunt ? (

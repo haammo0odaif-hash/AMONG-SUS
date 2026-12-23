@@ -52,7 +52,8 @@ body { font-family: var(--font-sans); font-weight: 500; color: var(--color-snow)
 #world canvas { display: block; }
 #ui { pointer-events: none; }
 #ui button, #ui input, #ui label, #ui dialog, .touch { pointer-events: auto; }
-.loading { display: grid; place-items: center; height: 100%; font-size: 1.5rem; }
+.loading { display: grid; place-content: center; justify-items: center; gap: 1.5rem; height: 100%; font-size: 2rem; }
+.loading::before { content: ''; width: 4rem; height: 4rem; border: 8px solid var(--color-line); border-top-color: var(--color-sun); border-radius: 50%; animation: spin 1s linear infinite; }
 
 @layer base {
   button { cursor: pointer; touch-action: manipulation; }
@@ -62,6 +63,7 @@ body { font-family: var(--font-sans); font-weight: 500; color: var(--color-snow)
 
 @layer components {
   .screen { position: absolute; inset: 0; padding: var(--top) var(--right) var(--bottom) var(--left); }
+  .middle { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; } /* one card in the middle, never larger than the screen */
   .title { font-family: var(--font-title); font-weight: 400; letter-spacing: .01em; line-height: 1.1; }
   .panel { background: linear-gradient(#1d2f86, #121d5a); border: 3px solid var(--color-line); border-radius: 1.4rem; box-shadow: 0 0 0 4px var(--color-ink), 0 .6rem 1.8rem rgba(3, 6, 28, .6); }
   .well { background: rgba(9, 15, 52, .72); border: 2px solid #2b3f9c; border-radius: 1rem; }

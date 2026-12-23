@@ -26,7 +26,7 @@ export function Character() {
     then?.();
   };
   return (
-    <main className="screen grid place-items-center">
+    <main className="screen middle">
       <form className="panel animate-pop w-[52rem] max-w-full p-6" onSubmit={confirm}>
         <header className="mb-4 flex items-center"><h1 className="title grow text-center text-4xl">Choose Your Character</h1><Button tone="red" icon="cross" aria-label="Close" onClick={() => go('menu')} /></header>
         <NameField name={name} onChange={(value) => { setName(value); setMissing(false); }} />

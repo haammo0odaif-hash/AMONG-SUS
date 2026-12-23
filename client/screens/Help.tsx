@@ -29,7 +29,7 @@ const PAGES = {
     name: 'Controls', icon: 'use',
     body: (
       <ul className="grid grid-cols-2 gap-x-6 gap-y-4 text-lg portrait:grid-cols-1">
-        <Line icon="seek" title="Walk">Drag anywhere on the bottom left. Keyboard: arrows or WASD</Line><Line icon="use" title="Use">Starts a task, a repair or a screen. Key: E or space</Line>
+        <Line icon="people" title="Walk">Drag anywhere on the bottom left. Keyboard: arrows or WASD</Line><Line icon="use" title="Use">Starts a task, a repair or a screen. Key: E or space</Line>
         <Line icon="report" title="Report">Calls a meeting about a body. Key: R</Line><Line icon="map" title="Map">Shows where you are and where your tasks are. Key: M</Line>
         <Line icon="kill" title="Kill (alien)">Takes out the closest astronaut. Key: Q</Line><Line icon="sabotage" title="Sabotage (alien)">Breaks something or locks doors. Key: F</Line>
         <Line icon="vent" title="Vent (alien, Engineer)">Hides in a vent. Arrows take you to the next one. Key: V</Line><Line icon="shift" title="Ability">Your role’s own button. Key: C</Line>
@@ -80,8 +80,8 @@ export function HelpPages() {
 
 export function Help() {
   return (
-    <main className="screen grid place-items-center">
-      <section className="panel animate-pop flex h-[44rem] max-h-full w-[66rem] max-w-full flex-col gap-4 p-6">
+    <main className="screen middle">
+      <section className="panel animate-pop flex h-[44rem] max-h-full portrait:h-[62rem] w-[66rem] max-w-full flex-col gap-4 p-6">
         <header className="flex items-center gap-4"><Button tone="dark" icon="back" aria-label="Back" onClick={() => go('menu')} /><h1 className="title grow text-4xl">How to Play</h1></header>
         <HelpPages />
       </section>
@@ -91,7 +91,7 @@ export function Help() {
 
 export function Credits() {
   return (
-    <main className="screen grid place-items-center">
+    <main className="screen middle">
       <section className="panel animate-pop flex max-h-full w-[54rem] max-w-full flex-col gap-4 p-6">
         <header className="flex items-center gap-4"><Button tone="dark" icon="back" aria-label="Back" onClick={() => go('menu')} /><h1 className="title grow text-4xl">Credits</h1></header>
         <div className="well scroll grid min-h-0 gap-4 p-6 text-xl">

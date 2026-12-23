@@ -19,8 +19,8 @@ import { useStore } from './store.ts';
 import { Button } from './ui.tsx';
 
 const Customize = () => (
-  <main className="screen grid place-items-center">
-    <section className="panel animate-pop flex h-[44rem] max-h-full w-[64rem] max-w-full flex-col gap-4 p-6">
+  <main className="screen middle">
+    <section className="panel animate-pop flex h-[44rem] max-h-full portrait:h-[62rem] w-[64rem] max-w-full flex-col gap-4 p-6">
       <header className="flex items-center gap-4"><Button tone="dark" icon="back" aria-label="Back" onClick={() => go('menu')} /><h1 className="title grow text-4xl">Customize Your Character</h1></header>
       <Wardrobe rename onDone={() => go('menu')} />
     </section>
@@ -31,7 +31,7 @@ const SCREENS = { menu: Menu, character: Character, join: Join, code: Code, cust
 function Waiting() {
   const { resuming, server } = useStore(net);
   return (
-    <div className="screen touch z-20 grid place-items-center bg-night/70">
+    <div className="screen middle touch z-20 bg-night/70">
       <div role="status" className="panel grid max-w-xl justify-items-center gap-4 p-8 text-center text-xl">
         <i className="size-16 animate-spin rounded-full border-8 border-line border-t-sun" />
         <h2 className="title text-4xl">{resuming ? 'Reconnecting…' : server === 'offline' ? 'No internet connection' : server === 'asleep' ? 'Waking up the server…' : 'Connecting…'}</h2>

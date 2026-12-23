@@ -34,8 +34,8 @@ export function Popups({ v }: { v: View }) {
         <p className="mb-5 text-xl">{v.phase === 'lobby' ? 'You can come back with the room code.' : 'The round goes on without you, and you can’t come back into it.'}</p>
         <div className="grid grid-cols-2 gap-3"><Button onClick={closePopup}>Stay</Button><Button tone="red" onClick={() => { closePopup(); leaveRoom(); }}>Leave</Button></div>
       </>));
-    case 'settings': return card(host && v.phase === 'lobby' ? 'Game Settings' : 'Game Rules', 'gear', 'w-[62rem] h-[42rem] flex-col [&[open]]:flex', <Rules v={v} />);
-    case 'help': return card('How to Play', 'book', 'w-[66rem] h-[42rem] flex-col [&[open]]:flex', <HelpPages />);
+    case 'settings': return card(host && v.phase === 'lobby' ? 'Game Settings' : 'Game Rules', 'gear', 'w-[62rem] h-[42rem] portrait:h-[62rem] flex-col [&[open]]:flex', <Rules v={v} />);
+    case 'help': return card('How to Play', 'book', 'w-[66rem] h-[42rem] portrait:h-[62rem] flex-col [&[open]]:flex', <HelpPages />);
     case 'customize': return card('Customize', 'shirt', 'w-[64rem] h-[43rem] portrait:h-[62rem] flex-col [&[open]]:flex', <Wardrobe taken={v.players.filter((p) => p.id !== v.you).map((p) => p.look.color)} onDone={(look) => { act('look', look); closePopup(); }} />);
     case 'invite': return card('Invite friends', 'people', 'w-[34rem]', <Invite code={v.code} />);
     case 'player': {

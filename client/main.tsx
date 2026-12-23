@@ -49,6 +49,7 @@ void comeBack();
 
 // The world is most of the download. It loads behind the menu, and starts with the first room.
 const world = import('./world.ts');
+if (import.meta.env.PROD) world.then(() => navigator.serviceWorker?.register('/sw.js')).catch(() => {}); // afterwards, so nothing is loaded twice
 let started = false;
 net.watch(() => {
   if (started || !net.get().view) return;

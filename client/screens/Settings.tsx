@@ -61,8 +61,8 @@ export function RuleSheet({ settings, roles, onSetting, onRole, first = 'game' }
 export function Settings() {
   const { settings, roles } = useStore(saved);
   return (
-    <main className="screen grid place-items-center">
-      <section className="panel animate-pop flex h-[44rem] max-h-full w-[62rem] max-w-full flex-col gap-4 p-6">
+    <main className="screen middle">
+      <section className="panel animate-pop flex h-[44rem] max-h-full portrait:h-[62rem] w-[62rem] max-w-full flex-col gap-4 p-6">
         <header className="flex items-center gap-4"><Button tone="dark" icon="back" aria-label="Back" onClick={() => go('menu')} /><h1 className="title grow text-4xl">Settings</h1><p className="text-lg text-haze">Used for the games you create</p></header>
         <RuleSheet settings={settings} roles={roles} onSetting={(key, value) => save({ settings: { ...settings, [key]: value } })} onRole={(role, max, chance) => save({ roles: { ...roles, [role]: [max, chance] } })} />
         <Button tone="green" big className="mx-auto !flex w-64 shrink-0" onClick={() => go('menu')}>Save</Button>

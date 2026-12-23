@@ -26,7 +26,7 @@ export function Join() {
     };
   }, []);
   return (
-    <main className="screen grid place-items-center">
+    <main className="screen middle">
       <section className="panel animate-pop flex h-[40rem] max-h-full w-[56rem] max-w-full flex-col gap-3 p-6">
         <header className="flex items-center gap-4"><Button tone="dark" icon="back" aria-label="Back" onClick={() => go('menu')} /><h1 className="title grow text-4xl">Join Game</h1><ServerStatus /></header>
         <Problem />
@@ -60,7 +60,7 @@ export function Code() {
     setCode((old) => (c ? clean(old + c) : old.slice(0, -1)));
   };
   return (
-    <main className="screen grid place-items-center">
+    <main className="screen middle">
       <form className="panel animate-pop w-[46rem] max-w-full p-6" onSubmit={join}>
         <header className="flex items-center gap-4"><Button tone="dark" icon="back" aria-label="Back" onClick={() => go('menu')} /><h1 className="title grow text-4xl">Enter Room Code</h1></header>
         <label className="relative mt-4 block">

@@ -14,7 +14,7 @@ export function Result({ v }: { v: View }) {
   if (late) return <Ejection v={v} />;
   const rows = [...counts].sort((a, b) => Number(a[0] === 'skip') - Number(b[0] === 'skip'));
   return (
-    <main className="screen grid place-items-center">
+    <main className="screen middle">
       <section className="panel animate-pop w-[50rem] max-w-full p-7">
         <h1 className="title mb-4 text-center text-4xl">The votes</h1>
         <ul className="scroll grid max-h-[32rem] gap-2.5">
@@ -46,7 +46,7 @@ function Ejection({ v }: { v: View }) {
       <div className="animate-late mt-72 grid justify-items-center gap-2 [text-shadow:0_2px_4px_#0c1130]">
         <h1 className={`title text-6xl [text-shadow:0_4px_0_#0c1130] ${!out ? 'text-snow' : alien ? 'text-[#7dff9a]' : 'text-[#ff9aa1]'}`}>{title}</h1>
         <p className="text-3xl">{out ? role && role !== 'crewmate' && role !== 'impostor' && `They were ${/^[AEIOU]/.test(ROLES[role].name) ? 'an' : 'a'} ${ROLES[role].name}. ` : !counts.length ? 'Nobody voted.' : counts[0][0] === 'skip' ? 'Most players skipped.' : 'The vote was a tie.'}</p>
-        {left !== null && left > 0 && <p className="text-2xl">{left === 1 ? '1 alien is' : `${left} aliens are`} still among us.</p>}
+        {left !== null && left > 0 && <p className="text-2xl">{left === 1 ? '1 alien is' : `${left} aliens are`} still on board.</p>}
       </div>
     </main>
   );
