@@ -2,6 +2,8 @@
 
 A multiplayer game of trust and lies in space, for 4 to 15 players. Everyone is an astronaut with tasks to do, but some are aliens who only pretend to be one. It runs in the browser on iPads, laptops and desktops. There is no download, no account and no password.
 
+**Play it: [space-suspects-75wq.onrender.com](https://space-suspects-75wq.onrender.com)**
+
 ![The five maps: Spaceship, Headquarters, Snow Planet, Airship and Research Facility](docs/maps.jpg)
 
 - [Show it to your teacher](#show-it-to-your-teacher)
@@ -126,7 +128,7 @@ Good places to start reading:
 | `server/rooms.ts` | Opens and closes rooms, connects players to them, stops spam |
 | `shared/constants.ts` | Every number in the game: speeds, distances, cooldowns, settings and their ranges |
 | `shared/move.ts` | Walking against walls, and who can see whom |
-| `shared/maps/` | Each map is a list of rooms, hallways, doors, vents and task places, not a picture |
+| `shared/maps/` | Each map is a list of rooms, open floor, doors, vents and task places, not a picture |
 | `client/net.ts` | The connection: smooth walking, reconnecting, waking the server |
 | `client/world.ts`, `client/mapart.ts` | Draw the world, the darkness and the maps |
 | `client/tasks/games.ts` | The ten mini-games |
@@ -144,7 +146,7 @@ What happens when an alien presses Kill:
 3. If any answer is no, nothing happens. If all are yes, the server takes the player out and leaves a body.
 4. Each player gets only what they may know. Someone in the same room sees it. Someone in another room gets no message about it.
 
-**Two kinds of messages come back.** `view` holds what changes slowly, such as the phase, your tasks and the player list. It is sent only when something in it changed. `snap` holds positions and is sent 15 times a second. Together that is about 2.4 KB per second for each player in a full room.
+**Two kinds of messages come back.** `view` holds what changes slowly, such as the phase, your tasks and the player list. It is sent only when something in it changed. `snap` holds positions and is sent 15 times a second. Together that is about 4 KB per second for each player in a full room.
 
 **Walking feels instant.** Your own astronaut moves at once, with the same code the server uses, and is corrected when the server's answer arrives. The others are drawn 0.14 seconds in the past, so they glide smoothly even when a message is late.
 
@@ -188,7 +190,7 @@ This is also the plan B when a school blocks the internet: one computer runs eve
 npm test
 ```
 
-122 tests in about 15 seconds: every rule, every role, every way to win, all five maps, the network, and whole rounds over real connections.
+128 tests in about 15 seconds: every rule, every role, every way to win, all five maps, the network, and whole rounds over real connections.
 
 ```bash
 npm run test:e2e
@@ -244,7 +246,7 @@ Good to know about the [free plan](https://render.com/docs/free):
 
 - The server sleeps after 15 minutes without players and needs about a minute to wake up. The menu says so and connects by itself.
 - Rooms live in memory, so a new deploy ends the rounds that are running.
-- It is big enough for a class. In a test held to the same size (a tenth of a processor, 512 MB), a full room of 15 used 40% of the processor time and 91 MB. Two full rooms used 56% and 103 MB.
+- It is big enough for a class. In a test held to the same size (a tenth of a processor, 512 MB), a full room of 15 used 20 to 40% of the processor time, depending on the computer, and about 105 MB.
 
 ## Check on a real iPad
 
