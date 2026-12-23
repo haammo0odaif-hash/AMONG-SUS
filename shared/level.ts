@@ -1,6 +1,8 @@
 /** Tiles, inclusive: left, top, right, bottom. */
 export type Rect = [x0: number, y0: number, x1: number, y1: number];
 export interface Spot { x: number; y: number }
+/** How many tiles each corner is cut off by: top left, top right, bottom right, bottom left. */
+export type Cut = [number, number, number, number];
 
 /** A map as plain data, written by hand in shared/maps/. One tile is about as wide as one player. */
 export interface MapDef {
@@ -8,8 +10,12 @@ export interface MapDef {
   theme: 'ship' | 'base' | 'snow' | 'airship' | 'lab';
   w: number;
   h: number;
-  /** A room can be made of several rectangles. A door between two rooms is listed in both. */
-  rooms: Record<string, { name: string; rects: Rect[]; doors: Rect[] }>;
+  /** The body of the ship or building, as corner points. Whatever is not floor inside it is solid. */
+  hull: [x: number, y: number][];
+  /** Things to look at, on the body or around it, where nobody can walk. Placed by their middle. */
+  decor: [kind: string, x: number, y: number, w: number, h: number][];
+  /** A room can be made of several rectangles, and the first one can have slanted corners. A door between two rooms is listed in both. */
+  rooms: Record<string, { name: string; rects: Rect[]; cut?: Cut; doors: Rect[] }>;
   /** Hallways, which are also what the security cameras can watch. */
   halls: { name: string; rect: Rect }[];
   /** Furniture. It blocks walking, but not sight. */
@@ -25,7 +31,21 @@ export interface MapDef {
 export const inRect = (x: number, y: number, [x0, y0, x1, y1]: Rect) => x >= x0 && x < x1 + 1 && y >= y0 && y < y1 + 1;
 export const dist = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y);
 
-const FREE = 0, WALL = 1, BLOCK = 2;
+const FREE = 0, BLOCK = 1, WALL = 2, SLANTED = 3; // SLANTED and up: half wall, half floor, one number for each corner
+/** Where the wall is in a slanted tile: -1 is left or up, 1 is right or down. In the order of `Cut`. */
+const CORNERS: Spot[] = [{ x: -1, y: -1 }, { x: 1, y: -1 }, { x: 1, y: 1 }, { x: -1, y: 1 }];
+
+/** The corner points of a rectangle with its corners cut off, clockwise from the top left. */
+export function corners([x0, y0, x1, y1]: Rect, [a, b, c, d]: Cut = [0, 0, 0, 0]): [number, number][] {
+  const r = x1 + 1, u = y1 + 1;
+  return [[x0, y0 + a], [x0 + a, y0], [r - b, y0], [r, y0 + b], [r, u - c], [r - c, u], [x0 + d, u], [x0, u - d]];
+}
+/** True inside a shape given by its corner points: a line to the left crosses its edge an odd number of times. */
+export const inShape = (x: number, y: number, shape: [number, number][]) =>
+  shape.reduce((inside, [ax, ay], i) => {
+    const [bx, by] = shape[(i + 1) % shape.length];
+    return ay > y !== by > y && x > ax + ((y - ay) / (by - ay)) * (bx - ax) ? !inside : inside;
+  }, false);
 
 /** A map turned into a grid, which answers questions about walls, doors and rooms quickly. */
 export class Level {
@@ -50,7 +70,9 @@ export class Level {
     this.vents = def.vents.flatMap((list, net) => list.map((at) => ({ ...middle(at), net })));
     for (const hall of def.halls) this.paint(hall.rect, FREE);
     this.roomIds.forEach((id, i) => {
-      for (const rect of def.rooms[id].rects) this.paint(rect, FREE);
+      const { rects, cut } = def.rooms[id];
+      for (const rect of rects) this.paint(rect, FREE);
+      cut?.forEach((size, corner) => this.slant(rects[0], corner, size));
       for (const door of def.rooms[id].doors) this.paint(door, FREE, 1 << i);
     });
     for (const [, ...rect] of def.props) this.paint(rect, BLOCK);
@@ -63,6 +85,12 @@ export class Level {
     }
   }
 
+  /** Cuts a corner off: a triangle of wall, with half tiles along its edge. */
+  private slant([x0, y0, x1, y1]: Rect, corner: number, size: number) {
+    const { x, y } = CORNERS[corner];
+    for (let j = 0; j < size; j++) for (let i = 0; i < size - j; i++) this.grid[(y < 0 ? y0 + j : y1 - j) * this.w + (x < 0 ? x0 + i : x1 - i)] = i + j < size - 1 ? WALL : SLANTED + corner;
+  }
+
   /** Locked rooms are passed around as one number with a bit for each room. 0 means every door is open. */
   lock(room: string | null | undefined) {
     return room ? 1 << this.roomIds.indexOf(room) : 0;
@@ -71,10 +99,14 @@ export class Level {
     return x < 0 || y < 0 || x >= this.w || y >= this.h;
   }
   blocksWalk(x: number, y: number, locked = 0) {
-    return this.outside(x, y) || this.grid[y * this.w + x] !== FREE || (this.doors[y * this.w + x] & locked) !== 0;
+    return this.outside(x, y) || this.grid[y * this.w + x] > FREE || (this.doors[y * this.w + x] & locked) !== 0;
   }
   blocksSight(x: number, y: number, locked = 0) {
-    return this.outside(x, y) || this.grid[y * this.w + x] === WALL || (this.doors[y * this.w + x] & locked) !== 0;
+    return this.outside(x, y) || this.grid[y * this.w + x] >= WALL || (this.doors[y * this.w + x] & locked) !== 0;
+  }
+  /** For a tile that is half wall: which corner the wall is in. Such a tile counts as blocked, although a player can stand in its open half. */
+  slope(x: number, y: number): Spot | undefined {
+    return this.outside(x, y) ? undefined : CORNERS[this.grid[y * this.w + x] - SLANTED];
   }
   roomAt({ x, y }: Spot) {
     return this.roomIds.find((id) => this.def.rooms[id].rects.some((rect) => inRect(x, y, rect)));

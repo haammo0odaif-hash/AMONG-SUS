@@ -1,28 +1,29 @@
-import { kindOf, type Level, type Rect, type Spot } from '../shared/level.ts';
+import { corners, type Cut, inShape, kindOf, type Level, type Rect, type Spot } from '../shared/level.ts';
 import { BLUE, box, circle, DARK, GOLD, GREEN, ICONS, type IconName, INK, ORANGE, oval, paint, type Part, PINK, RED, shade, SKY, SLIME, STEEL, WHITE, YELLOW } from './art.ts';
 
 export const TILE = 80; // world pixels per tile
 export const FONT = '"Fredoka Variable", ui-rounded, system-ui, sans-serif';
 const FACE = 62; // how much of a wall's front can be seen above the floor below it
-const WALL = 0.62 * TILE, HULL = 1.75 * TILE; // how far walls and the hull reach beyond the floor
+const WALL = 0.62 * TILE; // how far walls reach beyond the floor
 
 type Ctx = CanvasRenderingContext2D;
 type Theme = Level['def']['theme'];
-interface Colors { hull: string; wall: string; face: string; hall: string; accent: string; style: Style }
-type Style = 'tile' | 'panel' | 'grate' | 'plank' | 'carpet' | 'snow' | 'checker';
+interface Colors { hull: string; rim: string; yard: string; wall: string; face: string; hall: string; accent: string; style: Style; round: number }
+type Style = 'tile' | 'panel' | 'grate' | 'plank' | 'carpet' | 'checker';
+/** `yard` is the ground between the rooms, `round` how round the corners of the body are, in tiles. */
 const THEMES: Record<Theme, Colors> = {
-  ship: { hull: '#39425f', wall: '#59668f', face: '#7785b0', hall: '#a5afc9', accent: '#ffb52e', style: 'tile' },
-  base: { hull: '#7486ad', wall: '#4d5f8c', face: '#93a5cc', hall: '#dbe1ee', accent: '#46d18a', style: 'tile' },
-  snow: { hull: '#5f7cab', wall: '#46608f', face: '#86a3cf', hall: '#e3edf9', accent: '#5fd0ff', style: 'snow' },
-  airship: { hull: '#9c2434', wall: '#6d1c30', face: '#b8434f', hall: '#c99a62', accent: '#ffcf3a', style: 'plank' },
-  lab: { hull: '#443a7d', wall: '#5a4da0', face: '#8577cf', hall: '#b6b0dc', accent: '#d17bff', style: 'tile' },
+  ship: { hull: '#333c55', rim: '#5b6888', yard: '#1b2136', wall: '#3f4a68', face: '#6a78a0', hall: '#adb2c1', accent: '#ffb52e', style: 'tile', round: 0.5 },
+  base: { hull: '#6f82ad', rim: '#c9e0ff', yard: '#4a7f52', wall: '#3e4d73', face: '#8799c2', hall: '#dfe2e8', accent: '#46d18a', style: 'tile', round: 1.2 },
+  snow: { hull: '#4b5e82', rim: '#93b3dd', yard: '#e2edfa', wall: '#3c4c6e', face: '#768db7', hall: '#c0cadb', accent: '#5fd0ff', style: 'tile', round: 0.8 },
+  airship: { hull: '#9c2233', rim: '#d5505f', yard: '#5f1726', wall: '#4d2738', face: '#8f4555', hall: '#b7b0b6', accent: '#ffcf3a', style: 'tile', round: 3.6 },
+  lab: { hull: '#443a76', rim: '#8072cb', yard: '#2b2157', wall: '#3d356c', face: '#766abb', hall: '#b7b6d6', accent: '#d17bff', style: 'tile', round: 1 },
 };
 /** Floors that differ from the hallway: color and pattern. */
 const FLOORS: Record<string, [string, Style]> = {
   medbay: ['#bfe0e0', 'checker'], medical: ['#d9e6e4', 'checker'], laboratory: ['#c9d6ea', 'checker'], labA: ['#bdc4ea', 'checker'], labB: ['#c9bdea', 'checker'],
-  cafeteria: ['#c3cade', 'tile'], navigation: ['#7f93cc', 'panel'], cockpit: ['#8a93bd', 'panel'], reactor: ['#77708f', 'grate'], engine: ['#7b7f99', 'grate'], chamber: ['#7a70a6', 'grate'],
-  security: ['#7d8cb0', 'panel'], admin: ['#5d78c4', 'carpet'], administration: ['#5d86c4', 'carpet'], control: ['#5e60b8', 'carpet'], office: ['#c0915c', 'plank'],
-  electrical: ['#94907f', 'panel'], storage: ['#a0967f', 'panel'], cargo: ['#9a7f64', 'panel'], communications: ['#8f8bc2', 'panel'], greenhouse: ['#a5cc93', 'tile'], specimen: ['#9d8fcb', 'checker'],
+  cafeteria: ['#c9ccd6', 'tile'], navigation: ['#6c80bb', 'panel'], cockpit: ['#8a93bd', 'panel'], reactor: ['#77708f', 'grate'], engine: ['#7b7f99', 'grate'], chamber: ['#7a70a6', 'grate'],
+  security: ['#65759d', 'panel'], admin: ['#4b68b8', 'carpet'], administration: ['#5179bb', 'carpet'], control: ['#5e60b8', 'panel'], office: ['#c0915c', 'plank'],
+  electrical: ['#7d7c78', 'panel'], storage: ['#8c8a80', 'panel'], cargo: ['#8a705a', 'panel'], communications: ['#7c79b4', 'panel'], greenhouse: ['#a5cc93', 'tile'], specimen: ['#9d8fcb', 'checker'],
   dropship: ['#8d9bbd', 'panel'], vault: ['#c2a55e', 'checker'], kitchen: ['#dcd6c6', 'checker'], emergency: ['#b0647c', 'panel'], bay: ['#7c89ad', 'panel'],
 };
 
@@ -30,23 +31,45 @@ const area = ([x0, y0, x1, y1]: Rect) => [x0 * TILE, y0 * TILE, (x1 - x0 + 1) * 
 /** The same "random" number for the same place every time, so a map looks alike on every screen. */
 const chance = (x: number, y: number) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
 
-/** All floor of a level as one path, made once. */
-const shapes = new Map<Level, Path2D>();
-function floorShape(level: Level) {
-  let path = shapes.get(level);
-  if (path) return path;
-  shapes.set(level, (path = new Path2D()));
-  const { rooms, halls } = level.def;
-  for (const rect of [...halls.map((h) => h.rect), ...Object.values(rooms).flatMap((r) => [...r.rects, ...r.doors])]) path.rect(...area(rect));
+const once = <T>(make: (level: Level) => T) => {
+  const made = new Map<Level, T>();
+  return (level: Level) => made.get(level) ?? made.set(level, make(level)).get(level)!;
+};
+const trace = (path: Path2D | Ctx, points: [number, number][]) => {
+  points.forEach(([x, y], i) => (i ? path.lineTo(x * TILE, y * TILE) : path.moveTo(x * TILE, y * TILE)));
+  path.closePath();
+};
+/** All floor of a level as one path. */
+const floorShape = once(({ def: { rooms, halls } }) => {
+  const path = new Path2D();
+  for (const { rect } of halls) trace(path, corners(rect));
+  for (const { rects, cut, doors } of Object.values(rooms)) for (const rect of [...rects, ...doors]) trace(path, corners(rect, rect === rects[0] ? cut : undefined));
   return path;
-}
+});
+/** The body of the map as one path. */
+const bodyShape = once(({ def: { hull, theme } }) => {
+  const path = new Path2D(), n = hull.length, half = (i: number) => { const [ax, ay] = hull[i % n], [bx, by] = hull[(i + 1) % n]; return [((ax + bx) / 2) * TILE, ((ay + by) / 2) * TILE] as const; };
+  path.moveTo(...half(n - 1));
+  hull.forEach(([x, y], i) => path.arcTo(x * TILE, y * TILE, ...half(i), THEMES[theme].round * TILE));
+  path.closePath();
+  return path;
+});
+/** The ground between the rooms: tiles inside the body with nothing but wall around them. */
+const yards = once((level) => {
+  const tiles = new Set<number>(), near = [-1, 0, 1], key = (x: number, y: number) => (y + 9) * 999 + x + 9, { w, h, def } = level;
+  for (let y = -3; y < h + 3; y++) for (let x = -3; x < w + 3; x++) {
+    if (near.every((dy) => near.every((dx) => level.blocksSight(x + dx, y + dy) && inShape(x + 0.5 + dx * 1.3, y + 0.5 + dy * 1.3, def.hull)))) tiles.add(key(x, y));
+  }
+  return (x: number, y: number) => tiles.has(key(x, y));
+});
+const steel = document.createElement('canvas'); // the plates of one piece of a map are painted here first
 
 // ---- Floors ----
-function floor(ctx: Ctx, rect: Rect, color: string, style: Style, view: Rect) {
+function floor(ctx: Ctx, rect: Rect, color: string, style: Style, view: Rect, cut?: Cut) {
   const [x, y, w, h] = area(rect);
   ctx.save();
   ctx.beginPath();
-  ctx.rect(x, y, w, h);
+  trace(ctx, corners(rect, cut));
   ctx.clip();
   ctx.fillStyle = color;
   ctx.fillRect(x, y, w, h);
@@ -90,7 +113,7 @@ function floor(ctx: Ctx, rect: Rect, color: string, style: Style, view: Rect) {
     ctx.fillRect(sx, py, TILE * 3, 2.5);
     ctx.fillRect(sx, py, 2.5, TILE / 2);
   });
-  else if (style === 'carpet') {
+  else {
     each(TILE / 2, TILE / 2, (px, py, col, row) => {
       if ((col + row) % 2) return;
       ctx.fillStyle = shade(color, -0.06);
@@ -99,14 +122,7 @@ function floor(ctx: Ctx, rect: Rect, color: string, style: Style, view: Rect) {
     ctx.strokeStyle = shade(color, 0.3);
     ctx.lineWidth = 6;
     ctx.strokeRect(x + 26, y + 26, w - 52, h - 52);
-  } else each(TILE, TILE, (px, py, col, row) => { // snow, blown into soft waves
-    ctx.fillStyle = shade(color, -0.05 - chance(col, row) * 0.05);
-    ctx.beginPath();
-    ctx.ellipse(px + chance(row, col) * TILE, py + chance(col, 3 + row) * TILE, 34 + chance(col, row) * 30, 9, 0, 0, 7);
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    for (let i = 0; i < 3; i++) ctx.fillRect(px + chance(col + i, row) * TILE, py + chance(row, col + i) * TILE, 4, 4);
-  });
+  }
   ctx.restore();
 }
 
@@ -129,14 +145,37 @@ const leafy = (x: number, y: number, r: number, color: string): Part[] => [
   [[0, 1, 2, 3, 4, 5].map((i) => circle(x + Math.cos(i * 1.05) * r * 0.62, y + Math.sin(i * 1.05) * r * 0.55, r * 0.52)).join(''), shade(color, -0.2)], [circle(x, y - r * 0.12, r * 0.72), color], flat(circle(x - r * 0.25, y - r * 0.35, r * 0.22) + circle(x + r * 0.22, y - r * 0.2, r * 0.14), shade(color, 0.3)),
 ];
 
+/** The yellow and black ring under the emergency button. */
+const hazard = (x: number, y: number, s = 1): Part[] => {
+  const at = (a: number, r: number) => `${x + Math.cos(a) * r * s} ${y + Math.sin(a) * r * 0.7 * s}`;
+  return [[oval(x, y, 66 * s, 46 * s), YELLOW, null, 3], flat([0, 1, 2, 3, 4, 5].map((i) => `M${at(i * 1.047, 66)}L${at(i * 1.047 + 0.45, 66)}L${at(i * 1.047 + 0.45, 44)}L${at(i * 1.047, 44)}Z`).join(''), INK), [oval(x, y, 44 * s, 30 * s), DARK, null, 3]];
+};
+const leaf = (x: number, y: number, dx: number, dy: number, wide: number, color: string): Part[] => [[`M${x} ${y}Q${x + dx / 2 - dy * wide} ${y + dy / 2 + dx * wide} ${x + dx} ${y + dy}Q${x + dx / 2 + dy * wide} ${y + dy / 2 - dx * wide} ${x} ${y}Z`, color], [`M${x + dx * 0.15} ${y + dy * 0.15}L${x + dx * 0.8} ${y + dy * 0.8}`, 'none', null, 2.5]];
+const sprout = (x: number, y: number, s: number): Part[] => ([[-98, -52, '#2f9a4a'], [98, -52, '#2f9a4a'], [-62, -112, '#45b558'], [62, -112, '#45b558'], [0, -150, '#6fd66e']] as const).flatMap(([dx, dy, c]) => leaf(x, y, dx * s, dy * s, 0.3, c));
+const pine = (x: number, y: number, s: number): Part[] => [[`M${x - 9 * s} ${y}V${y - 30 * s}H${x + 9 * s}V${y}Z`, '#7a5a45'], ...[[70, 22, '#7fc4e6'], [56, 62, '#a5dcf3'], [40, 100, '#d9f3ff']].flatMap(([r, up, c]): Part[] => {
+  const w = Number(r) * s, b = y - Number(up) * s, t = b - 66 * s;
+  return [[`M${x - w} ${b}Q${x - w * 0.5} ${b + 12 * s} ${x} ${b + 4 * s}T${x + w} ${b}L${x} ${t}Z`, String(c)], flat(`M${x - w * 0.55} ${b - 22 * s}L${x} ${t}L${x + w * 0.55} ${b - 22 * s}Q${x + w * 0.25} ${b - 34 * s} ${x} ${b - 24 * s}T${x - w * 0.55} ${b - 22 * s}Z`, WHITE)];
+})];
+const shard = (x: number, y: number, r: number, tall: number, lean: number, c: string): Part[] => [[`M${x - r} ${y}L${x - r + lean} ${y - tall * 0.7}L${x + lean} ${y - tall}L${x + r + lean} ${y - tall * 0.66}L${x + r} ${y}Z`, c], flat(`M${x - r} ${y}L${x - r + lean} ${y - tall * 0.7}L${x + lean} ${y - tall}L${x - r * 0.1} ${y}Z`, 'rgba(255,255,255,.35)')];
+/** An engine pod that points to the right. */
+const pod = (w: number, h: number, color: string, band: string): Part[] => [
+  [`M0 ${h * 0.1}H${w * 0.5}Q${w * 0.86} ${h * 0.16} ${w * 0.98} ${h * 0.5}Q${w * 0.86} ${h * 0.84} ${w * 0.5} ${h * 0.9}H0Z`, color], flat(`M0 ${h * 0.66}H${w * 0.5}Q${w * 0.84} ${h * 0.64} ${w * 0.97} ${h * 0.5}Q${w * 0.86} ${h * 0.84} ${w * 0.5} ${h * 0.9}H0Z`, 'rgba(8,12,44,.22)'), flat(`M${w * 0.1} ${h * 0.2}H${w * 0.5}Q${w * 0.72} ${h * 0.24} ${w * 0.82} ${h * 0.36}Q${w * 0.7} ${h * 0.3} ${w * 0.5} ${h * 0.29}H${w * 0.1}Z`, 'rgba(255,255,255,.32)'),
+  [`M${w * 0.79} ${h * 0.24}Q${w * 0.93} ${h * 0.34} ${w * 0.98} ${h * 0.5}Q${w * 0.93} ${h * 0.66} ${w * 0.79} ${h * 0.76}Q${w * 0.84} ${h * 0.5} ${w * 0.79} ${h * 0.24}Z`, band],
+  [`M${w * 0.5} ${h * 0.05}H${w * 0.57}Q${w * 0.63} ${h * 0.5} ${w * 0.57} ${h * 0.95}H${w * 0.5}Q${w * 0.56} ${h * 0.5} ${w * 0.5} ${h * 0.05}Z`, band],
+];
+
 const PAINT: Record<string, (w: number, h: number, theme: Theme, seed: number) => Part[]> = {
   bed: (w, h) => (h > w
     ? [...block(8, 4, w - 16, h - 10, STEEL), [box(16, 12, w - 32, 32, 8), WHITE, null, 2.5], [box(14, 50, w - 28, h - 84, 8), '#3bb8b0', null, 2.5], flat(box(14, 54, w - 28, 10), '#7fe0d8')]
     : [...block(4, 8, w - 10, h - 14, STEEL), [box(12, 14, 34, h - 42, 8), WHITE, null, 2.5], [box(52, 13, w - 72, h - 40, 8), '#3bb8b0', null, 2.5], flat(box(56, 13, 10, h - 40), '#7fe0d8')]),
   cabinet: (w, h) => [...block(6, 4, w - 16, h - 8, '#dfe7f7', 20), [`M10 ${h * 0.34}H${w - 14}M10 ${h * 0.62}H${w - 14}`, 'none', null, 3], [box(w / 2 - 18, 22, 27, 27, 5), RED, null, 2], flat(box(w / 2 - 8, 26, 7, 19) + box(w / 2 - 14, 32, 19, 7), WHITE), ...leds(w / 2 - 5, h * 0.48, 1, 0, 1)],
   table: (w, h, theme) => {
-    const color = { ship: '#2f6bff', base: '#e9eefb', snow: '#6fa8dc', airship: '#a8622f', lab: '#6a55c9' }[theme], cy = h / 2 - 8;
-    return [...drum(w / 2, cy, w / 2 - 6, h / 2 - 14, color, 22), [oval(w / 2, cy, 66, 46), YELLOW, null, 3], flat([0, 1, 2, 3, 4, 5].map((i) => { const a = i * 1.047; return `M${w / 2 + Math.cos(a) * 66} ${cy + Math.sin(a) * 46}L${w / 2 + Math.cos(a + 0.45) * 66} ${cy + Math.sin(a + 0.45) * 46}L${w / 2 + Math.cos(a + 0.45) * 44} ${cy + Math.sin(a + 0.45) * 30}L${w / 2 + Math.cos(a) * 44} ${cy + Math.sin(a) * 30}Z`; }).join(''), INK), [oval(w / 2, cy, 46, 32), '#39426b', null, 2.5]];
+    const x = w / 2, y = h / 2 - 8;
+    if (theme === 'ship') return [...[0, 1, 2, 3, 4, 5].flatMap((i) => drum(x + Math.cos(i * 1.047) * (w / 2 - 30), y + Math.sin(i * 1.047) * (h / 2 - 22), 29, 22, '#2450c4', 11)), ...drum(x, y, 112, 82, '#2f6bff', 20), ...hazard(x, y)];
+    if (theme === 'airship') return [...drum(x, y, w / 2 - 34, h / 2 - 26, '#a8622f', 22), ...hazard(x, y)];
+    const [stone, top, line] = { base: ['#7f98c8', '#3d8fe8', '#c4e6ff'], snow: ['#8aa3cb', '#e4f1ff', '#a9c8ea'], lab: ['#5a4da0', '#7c6bd6', '#d9b8ff'] }[theme];
+    return [...drum(x, y + 4, w / 2 - 4, h / 2 - 14, stone, 24), [oval(x, y, w / 2 - 30, h / 2 - 34), line, null, 3], [oval(x, y, w / 2 - 44, h / 2 - 44), top, null, 3], ...hazard(x, y + 58, 0.8),
+      ...(theme === 'base' ? sprout(x, y + 6, 1.05) : theme === 'snow' ? pine(x, y + 14, 1.05) : [[box(x - 14, y - 22, 28, 32, 4), STEEL], [box(x - 40, y + 2, 80, 16, 8), STEEL], [box(x - 92, y - 130, 184, 112, 14), '#2c3566'], ...screen(x - 80, y - 120, 160, 90, SKY)] satisfies Part[])];
   },
   bistro: (w, h, _t, seed) => [...[[22, 28], [w - 22, 28], [22, h - 34], [w - 22, h - 34]].flatMap(([x, y]) => drum(x, y, 19, 15, ORANGE, 9)), ...drum(w / 2, h / 2 - 8, 56, 46, '#4b7cf0', 14), [circle(w / 2 - 18, h / 2 - 16, 13), WHITE, null, 2], flat(circle(w / 2 - 18, h / 2 - 16, 7), chance(seed, 1) < 0.5 ? SLIME : ORANGE), [box(w / 2 + 10, h / 2 - 22, 15, 20, 4), RED, null, 2]],
   console: (w, h, theme, seed) => {
@@ -170,22 +209,55 @@ const PAINT: Record<string, (w: number, h: number, theme: Theme, seed: number) =
   }).flat(),
   planter: (w, h) => [...block(6, 6, w - 12, h - 10, '#e5ebf7', 20, 14), [box(18, 18, w - 36, h - 56, 10), '#6b4a2f', null, 3], ...Array.from({ length: Math.floor(h / 70) }, (_, i) => [...leafy(48, 52 + i * 66, 28, i % 2 ? '#3fae52' : '#66c24a'), ...leafy(w - 50, 44 + i * 66, 27, i % 2 ? '#7acb3f' : '#38a35e')]).flat(), [circle(48, 40, 7) + circle(w - 44, 100, 7) + circle(56, 180, 7), PINK, null, 2]],
   tree: (w, h, theme) => (theme === 'snow'
-    ? [...drum(w / 2, h - 34, 60, 22, '#8fb4e0', 12), [`M${w / 2 - 8} ${h - 34}V${h - 60}H${w / 2 + 8}V${h - 34}Z`, '#7a5a45'], ...[[62, h - 54, 0], [50, h - 86, 1], [36, h - 116, 2]].map(([r, y, i]): Part => [`M${w / 2 - r} ${y}Q${w / 2} ${y + 16} ${w / 2 + r} ${y}L${w / 2} ${y - 56}Z`, ['#8fd0ee', '#b5e4f8', '#e2f6ff'][i]])]
+    ? [...drum(w / 2, h - 34, 60, 22, '#8fb4e0', 12), ...pine(w / 2, h - 30, 0.8)]
     : [...drum(w / 2, h - 44, 46, 24, theme === 'airship' ? '#b5703a' : WHITE, 22), ...leafy(w / 2, h / 2 - 14, 64, theme === 'airship' ? '#4aa04f' : '#4dbb5f')]),
   lockers: (w, h) => Array.from({ length: Math.round(h / 80) }, (_, i) => [...block(8, 3 + i * 80, w - 18, 75, [BLUE, '#e8574f', '#f2b928'][i % 3], 14), flat(box(20, 16 + i * 80, w - 46, 5, 2) + box(20, 26 + i * 80, w - 46, 5, 2), 'rgba(8,12,44,.45)'), flat(circle(w - 26, 46 + i * 80, 4), INK)]).flat(),
   desk: (w, h) => [...block(4, 12, w - 8, h - 16, '#a86f3e', 26), [`M66 28H138L148 76H56Z`, '#39426b'], [box(72, 14, 60, 42, 5), '#16204f'], flat(box(77, 19, 50, 32, 3), SKY), [box(164, 40, 44, 34, 3), WHITE, [0, 0, 0], 2], flat(box(171, 48, 28, 4) + box(171, 57, 20, 4), STEEL), [box(22, 34, 20, 26, 5), RED, null, 2]],
-  sofa: (w, h, theme) => { const c = theme === 'airship' ? '#d13b45' : '#3f7ddb'; return [...block(4, 2, w - 8, h - 6, c, 14, 18), [box(26, 24, w - 52, h - 44, 12), shade(c, 0.22), null, 3], [`M${w / 2} 26V${h - 22}`, 'none', null, 3], [box(4, 10, 24, h - 20, 11) + box(w - 28, 10, 24, h - 20, 11), shade(c, -0.12)]]; },
+  sofa: (w, h, theme) => { const c = theme === 'airship' ? '#d13b45' : '#3f7ddb'; return h > w ? [...block(2, 4, w - 4, h - 8, c, 16, 18), [box(16, 26, w - 32, h - 68, 12), shade(c, 0.22), null, 3], [`M18 ${h / 2 - 8}H${w - 18}`, 'none', null, 3], [box(6, 4, w - 12, 26, 12) + box(6, h - 48, w - 12, 26, 12), shade(c, -0.12)]] : [...block(4, 2, w - 8, h - 6, c, 14, 18), [box(26, 24, w - 52, h - 44, 12), shade(c, 0.22), null, 3], [`M${w / 2} 26V${h - 22}`, 'none', null, 3], [box(4, 10, 24, h - 20, 11) + box(w - 28, 10, 24, h - 20, 11), shade(c, -0.12)]]; },
   specimen: (w, h, _t, seed) => [...block(6, 4, w - 12, h - 8, '#4b4a78', 26, 22), [box(22, 18, w - 44, h - 78, 40), '#b98bff'], flat(box(34, 34, 12, h - 130, 6), 'rgba(255,255,255,.55)'),
     [`M${w / 2 - 26} ${h / 2 + 24}Q${w / 2 - 34} ${h / 2 - 34} ${w / 2} ${h / 2 - 38}T${w / 2 + 26} ${h / 2 + 24}q-8 14-14 0q-6 16-13 0q-7 15-12 0q-7 14-13 0Z`, chance(seed, 2) < 0.5 ? SLIME : '#6fe3d0'], [circle(w / 2 - 9, h / 2 - 8, 7) + circle(w / 2 + 11, h / 2 - 8, 7), INK, null, 0], flat(circle(w - 46, 60, 6) + circle(w - 54, h - 110, 5) + circle(w - 42, h - 150, 4), 'rgba(255,255,255,.7)')],
   rock: (w, h) => [[`M10 ${h - 8}L22 30L58 8L100 20L138 14L${w - 6} 48L${w - 12} ${h - 8}Z`, '#6f84a8'], flat(`M10 ${h - 8}L22 30L44 44L40 ${h - 8}Z`, 'rgba(8,12,44,.22)'), [`M20 34L58 6L100 18L138 11L${w - 6} 46Q${w - 30} 36 126 44T72 34T20 34Z`, WHITE, null, 2.5]],
   safe: (w, h) => [...block(4, 6, w - 8, h - 10, '#7d89ad', 30, 14), [box(20, 18, w - 40, h - 74, 10), '#a5b1d0', null, 3], [circle(w / 2, h / 2 - 20, 30), GOLD], [circle(w / 2, h / 2 - 20, 11), '#c98d1a', null, 2.5], [`M${w / 2} ${h / 2 - 50}V${h / 2 + 10}M${w / 2 - 30} ${h / 2 - 20}H${w / 2 + 30}`, 'none', null, 4], [box(30, h - 46, 40, 18, 3) + box(78, h - 46, 40, 18, 3) + box(52, h - 62, 40, 18, 3), GOLD, null, 2.5]],
   counter: (w, h) => [...block(4, 8, w - 8, h - 12, '#e8d8bd', 28), [circle(62, 58, 36), '#e8a44a'], [circle(62, 58, 27), '#d8412f', null, 2], flat(circle(52, 50, 6) + circle(74, 54, 6) + circle(60, 72, 6) + circle(72, 38, 4), '#ffe08a'), [box(128, 36, 52, 42, 10), STEEL], [box(116, 48, 12, 8, 3) + box(180, 48, 12, 8, 3), DARK, null, 2], flat(oval(154, 42, 19, 6), '#c9ddf5'), [`M222 78V44Q222 34 230 34T238 44V78ZM250 78V40H262V78Z`, WHITE, null, 2.5], flat(circle(280, 66, 10), SLIME)],
   stove: (w, h) => [...block(6, 4, w - 14, h - 8, '#59638a', 18), ...[0, 1, 2].flatMap((i): Part[] => [[circle(w / 2 - 2, 48 + i * 76, 25), '#232b52', null, 2.5], [circle(w / 2 - 2, 48 + i * 76, 15), i === 1 ? '#ff6a2e' : '#4a5585', null, 2.5]]), ...leds(24, h - 44, 3, 16, 4)],
-  crystal: (w, h) => {
-    const shard = (x: number, y: number, r: number, tall: number, lean: number, c: string): Part[] => [[`M${x - r} ${y}L${x - r + lean} ${y - tall * 0.7}L${x + lean} ${y - tall}L${x + r + lean} ${y - tall * 0.66}L${x + r} ${y}Z`, c], flat(`M${x - r} ${y}L${x - r + lean} ${y - tall * 0.7}L${x + lean} ${y - tall}L${x - r * 0.1} ${y}Z`, 'rgba(255,255,255,.35)')];
-    return [...drum(w / 2, h - 62, w / 2 - 8, 44, '#5a4da0', 16), ...shard(w / 2 - 62, h - 60, 20, 92, -18, '#7dd8ff'), ...shard(w / 2 + 62, h - 58, 22, 100, 20, '#ff9bf0'), ...shard(w / 2, h - 44, 32, 176, 4, '#c86bff'), ...shard(w / 2 - 34, h - 32, 18, 74, -8, '#e6a8ff'), ...shard(w / 2 + 40, h - 34, 16, 62, 10, '#9fe6ff')];
+  crystal: (w, h) => [...drum(w / 2, h - 62, w / 2 - 8, 44, '#5a4da0', 16), ...shard(w / 2 - 62, h - 60, 20, 92, -18, '#7dd8ff'), ...shard(w / 2 + 62, h - 58, 22, 100, 20, '#ff9bf0'), ...shard(w / 2, h - 44, 32, 176, 4, '#c86bff'), ...shard(w / 2 - 34, h - 32, 18, 74, -8, '#e6a8ff'), ...shard(w / 2 + 40, h - 34, 16, 62, 10, '#9fe6ff')],
+  helm: (w, h) => {
+    const x = w / 2, y = h / 2 - 12, spokes = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const a = i * 0.785 + 0.39; return `M${x + Math.cos(a) * 16} ${y + Math.sin(a) * 16}L${x + Math.cos(a) * 72} ${y + Math.sin(a) * 72}`; }).join('');
+    return [...block(w / 2 - 34, h / 2, 68, h / 2 - 8, '#6b3f22', 20), [spokes, 'none', null, 17], [circle(x, y, 56) + circle(x, y, 40), '#c98d4f'], [spokes, 'none', null, 7], [circle(x, y, 19), GOLD], [circle(x, y, 7), '#a8622f', null, 2.5]];
   },
-  pod: (w, h) => [[box(10, 6, w - 20, h - 10, 58), '#c9d3ea'], [box(26, 22, w - 52, 104, 42), '#5fc9ff'], flat(box(40, 36, 14, 62, 7), 'rgba(255,255,255,.6)'), [box(30, h - 92, w - 60, 40, 10), RED], [`M${w / 2} ${h - 86}V${h - 58}`, 'none', null, 3], flat(box(36, h - 40, w - 72, 9, 4), STEEL)],
+  // On the body and around it
+  nozzle: (w, h) => [
+    [`M${w} ${h * 0.24}H${w * 0.5}L${w * 0.16} ${h * 0.06}V${h * 0.94}L${w * 0.5} ${h * 0.76}H${w}Z`, '#56627f'], flat(`M${w} ${h * 0.56}H${w * 0.2}V${h * 0.92}L${w * 0.5} ${h * 0.76}H${w}Z`, 'rgba(8,12,44,.25)'), [box(w * 0.46, h * 0.14, 40, h * 0.72, 12), '#7d8bad'], [box(w * 0.64, h * 0.18, 30, h * 0.64, 10), ORANGE],
+    [oval(w * 0.16, h / 2, w * 0.1, h * 0.44), '#2a3148'], [oval(w * 0.16, h / 2, w * 0.072, h * 0.34), ORANGE, null, 3], flat(oval(w * 0.165, h / 2, w * 0.04, h * 0.2), '#ffe38a'),
+  ],
+  tower: (w, h) => [[`M${w * 0.18} ${h}V${h * 0.5}L${w * 0.32} ${h * 0.34}H${w * 0.68}L${w * 0.82} ${h * 0.5}V${h}Z`, '#56627f'], [box(w * 0.3, h * 0.14, w * 0.4, h * 0.26, 10), '#7d8bad'], [box(w * 0.38, h * 0.2, w * 0.24, h * 0.12, 5), SKY, null, 3], [circle(w / 2, h * 0.08, 10), RED, null, 3], flat(box(w * 0.3, h * 0.6, w * 0.4, 9, 4), ORANGE)],
+  cabin: (w, h, theme) => {
+    const c = theme === 'airship' ? '#7f1c2c' : '#4c5876';
+    return [[`M10 ${h * 0.46}L46 10H${w - 46}L${w - 10} ${h * 0.46}V${h * 0.6}L${w - 40} ${h - 8}H40L10 ${h * 0.6}Z`, c], flat(`M10 ${h * 0.52}H${w - 10}V${h * 0.6}L${w - 40} ${h - 8}H40L10 ${h * 0.6}Z`, 'rgba(8,12,44,.25)'), [box(58, 28, w - 116, h * 0.32, 14), '#16204f'], flat(box(67, 36, w - 134, h * 0.32 - 16, 9), '#3f9be0'), flat(`M${w * 0.32} 36h${w * 0.07}l-26 ${h * 0.32 - 16}h${-w * 0.07}Z`, 'rgba(255,255,255,.4)'), [box(w * 0.42, h * 0.68, w * 0.16, 14, 6), theme === 'airship' ? GOLD : ORANGE, null, 3]];
+  },
+  pod: (w, h) => pod(w, h, '#b52a3c', '#e8a13c'),
+  goldpod: (w, h) => pod(w, h, '#dba44a', '#b52a3c'),
+  vat: (w, h, theme) => {
+    const c = theme === 'lab' ? '#8f5cf0' : '#3fb2f5';
+    return [[box(w * 0.08, h * 0.78, w * 0.84, h * 0.2, 18), '#4a4f7d'], [box(w * 0.16, h * 0.14, w * 0.68, h * 0.7, w * 0.16), c], flat(box(w * 0.22, h * 0.2, w * 0.56, h * 0.58, w * 0.12), 'rgba(255,255,255,.16)'), ...shard(w * 0.54, h * 0.74, w * 0.13, h * 0.42, 6, theme === 'lab' ? '#e6a8ff' : '#c9f1ff'), ...shard(w * 0.36, h * 0.75, w * 0.08, h * 0.24, -6, theme === 'lab' ? '#ff9bf0' : '#8fe0ff'),
+      flat(circle(w * 0.68, h * 0.36, 8) + circle(w * 0.32, h * 0.44, 6) + circle(w * 0.62, h * 0.27, 5), 'rgba(255,255,255,.6)'), flat(box(w * 0.23, h * 0.26, 12, h * 0.42, 6), 'rgba(255,255,255,.6)'), [box(w * 0.08, h * 0.05, w * 0.84, h * 0.16, 18), '#6f76a8'], ...leds(w * 0.3, h * 0.88, 4, w * 0.13, w)];
+  },
+  shards: (w, h) => ([[0.24, 0.8, 0.07, 0.36, -0.06, '#7dd8ff'], [0.78, 0.8, 0.08, 0.42, 0.07, '#ff9bf0'], [0.5, 0.84, 0.13, 0.8, 0.02, '#b45cff'], [0.36, 0.9, 0.09, 0.5, -0.05, '#d98cff'], [0.65, 0.92, 0.08, 0.4, 0.05, '#8fd8ff'], [0.5, 0.96, 0.07, 0.24, 0, '#ffb8f4']] as const).flatMap(([x, y, r, tall, lean, c]) => shard(w * x, h * y, w * r, h * tall, w * lean, c)),
+  boulder: (w, h) => {
+    const p = (list: number[]) => `M${list.map((n, i) => (n * (i % 2 ? h : w)).toFixed(1)).join(' ')}Z`;
+    return [[p([0.02, 0.94, 0.05, 0.58, 0.2, 0.34, 0.38, 0.44, 0.5, 0.94]), '#667ca2'], flat(p([0.02, 0.94, 0.05, 0.58, 0.14, 0.68, 0.16, 0.94]), 'rgba(8,12,44,.2)'), [p([0.05, 0.6, 0.2, 0.33, 0.38, 0.43, 0.4, 0.56, 0.3, 0.52, 0.22, 0.62, 0.13, 0.56]), WHITE],
+      [p([0.28, 0.98, 0.33, 0.36, 0.52, 0.06, 0.76, 0.2, 0.93, 0.56, 0.98, 0.98]), '#7a90b6'], flat(p([0.28, 0.98, 0.33, 0.36, 0.47, 0.52, 0.5, 0.98]), 'rgba(8,12,44,.2)'), flat(p([0.7, 0.98, 0.74, 0.58, 0.93, 0.56, 0.98, 0.98]), 'rgba(255,255,255,.12)'), [p([0.33, 0.38, 0.52, 0.05, 0.76, 0.19, 0.88, 0.45, 0.77, 0.42, 0.69, 0.54, 0.58, 0.4, 0.47, 0.5, 0.4, 0.38]), WHITE]];
+  },
+  drift: (w, h, _t, seed) => { // no outline: it melts into the snow around it
+    const top = [0, 0.32, 0.16, 0.42, 0.06, 0.3, 0.2, 0.4, 0].map((n, i) => [(i / 8) * w, i % 8 ? h * (n + chance(i, seed) * 0.16) : h * 0.8]);
+    const heap = (by: number) => `M0 ${h * 0.8 + by}${top.slice(1).map(([x, y], i) => { const [ax, ay] = top[i]; return `C${i ? ax + w / 18 : ax} ${(i ? ay : h * 0.55) + by} ${i < 7 ? x - w / 18 : x} ${(i < 7 ? y : h * 0.55) + by} ${x} ${y + by}`; }).join('')}C${w} ${h * 0.97 + by} ${w * 0.8} ${h * 0.86 + by} ${w * 0.56} ${h * 0.92 + by}S0 ${h + by} 0 ${h * 0.8 + by}Z`;
+    return [flat(heap(h * 0.06), '#bfd2ec'), flat(heap(0), WHITE), flat(oval(w * 0.3, h * 0.66, w * 0.12, h * 0.05) + oval(w * 0.66, h * 0.72, w * 0.16, h * 0.05), '#dbe7f7')];
+  },
+  // Between the rooms
+  pipes: (w, h, theme) => { const c = theme === 'airship' ? '#8a5a35' : '#3f4a67'; return [0, 1, 2].flatMap((i): Part[] => [[box(6, 12 + i * (h / 3.1), w - 12, h / 4.6, h / 9), shade(c, i * 0.07), null, 4], flat(box(16, 17 + i * (h / 3.1), w - 32, 6, 3), 'rgba(255,255,255,.16)'), [box(w * 0.2, 6 + i * (h / 3.1), 16, h / 3.5, 4) + box(w * 0.7, 6 + i * (h / 3.1), 16, h / 3.5, 4), theme === 'airship' ? '#b98a4e' : '#5d6a8c', null, 3]]); },
+  fan: (w, h, theme) => [[box(8, 8, w - 16, h - 16, 16), theme === 'airship' ? '#74192a' : '#38435e'], [circle(w / 2, h / 2, w * 0.38), '#121730'], ...[0, 1, 2, 3, 4].flatMap((i) => leaf(w / 2, h / 2, Math.cos(i * 1.257) * w * 0.33, Math.sin(i * 1.257) * w * 0.33, 0.34, '#55617f')), [circle(w / 2, h / 2, w * 0.09), STEEL, null, 3]],
+  box: (w, h, theme, seed) => [...block(10, 12, w - 20, h - 22, theme === 'airship' ? '#74192a' : '#38435e', 24), [box(26, 28, w - 52, h * 0.3, 7), '#16204f', null, 3], flat(box(34, 36, (w - 68) * (0.3 + chance(seed, 4) * 0.6), h * 0.3 - 16, 3), theme === 'airship' ? '#b5703a' : '#2f6fb0'), ...leds(34, h * 0.62, 4, 22, seed)],
+  capsule: (w, h) => [[box(10, 6, w - 20, h - 10, 58), '#c9d3ea'], [box(26, 22, w - 52, 104, 42), '#5fc9ff'], flat(box(40, 36, 14, 62, 7), 'rgba(255,255,255,.6)'), [box(30, h - 92, w - 60, 40, 10), RED], [`M${w / 2} ${h - 86}V${h - 58}`, 'none', null, 3], flat(box(36, h - 40, w - 72, 9, 4), STEEL)],
 };
 
 /** Draws a list of shapes with its corner at (x, y). */
@@ -196,7 +268,7 @@ function put(ctx: Ctx, parts: Part[], x: number, y: number, scale = 1, line = 4.
   paint(ctx, parts, edge, line);
   ctx.restore();
 }
-const ROUND = ['table', 'bistro', 'tree', 'dish', 'crystal'];
+const ROUND = ['table', 'bistro', 'tree', 'dish', 'crystal', 'helm'];
 function softShadow(ctx: Ctx, kind: string, x: number, y: number, w: number, h: number) {
   ctx.fillStyle = 'rgba(8,12,44,.28)';
   ctx.beginPath();
@@ -242,33 +314,61 @@ export function paintDoor(ctx: Ctx, w: number, h: number) {
 export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
   const { width, height } = ctx.canvas, { def } = level, colors = THEMES[def.theme], shape = floorShape(level);
   const view: Rect = [ox, oy, ox + width, oy + height], shown = ([x, y, w, h]: readonly number[], margin = 90) => x + w + margin > ox && y + h + margin > oy && x - margin < ox + width && y - margin < oy + height;
-  const isFloor = (x: number, y: number) => !level.blocksSight(x, y);
+  const isFloor = (x: number, y: number) => !level.blocksSight(x, y), isWall = (x: number, y: number) => level.blocksSight(x, y) && !level.slope(x, y);
   const [fx, fy, tx, ty] = [Math.floor(ox / TILE) - 1, Math.floor(oy / TILE) - 1, Math.ceil((ox + width) / TILE) + 1, Math.ceil((oy + height) / TILE) + 1];
-  const outline = (width: number, color: string) => {
+  const outline = (width: number, color: string, path = shape) => {
     ctx.lineWidth = width * 2;
     ctx.strokeStyle = color;
-    ctx.stroke(shape);
+    ctx.stroke(path);
   };
   ctx.save();
   ctx.translate(-ox, -oy);
   ctx.lineJoin = 'round';
 
-  // The hull: the shape of the floor grown outwards, with plates riveted onto it
-  outline(HULL + 10, INK);
-  outline(HULL + 3, shade(colors.hull, 0.22));
-  outline(HULL - 5, colors.hull);
-  ctx.globalCompositeOperation = 'source-atop';
+  // The body. Engines stick out from under it. Inside is the ground between the rooms, with plants, pipes or snow
+  const body = bodyShape(level), yard = yards(level), under = (kind: string) => kind === 'nozzle' || kind === 'tower' || kind.endsWith('pod');
+  for (const item of def.decor) if (under(item[0])) ornament(ctx, level, item);
+  outline(9, INK, body);
+  ctx.save();
+  ctx.clip(body);
+  ctx.fillStyle = colors.yard;
+  ctx.fillRect(ox, oy, width, height);
+  for (let y = fy - 1; y < ty; y++) for (let x = fx - 1; x < tx; x++) if (yard(x, y)) grow(ctx, def.theme, x, y, !(x % 2 || y % 2) && yard(x + 1, y) && yard(x, y + 1) && yard(x + 1, y + 1));
+
+  // Riveted plates around the rooms and along the edge, in one piece
+  steel.width = width;
+  steel.height = height;
+  const plates = steel.getContext('2d')!;
+  plates.translate(-ox, -oy);
+  plates.lineJoin = 'round';
+  for (const [grow, color] of [[6, INK], [0, shade(colors.hull, 0.3)], [-5, colors.hull]] as const) for (const [path, size] of [[body, 84], [shape, 82]] as const) { // two tiles of wall between rooms are all steel
+    plates.lineWidth = (size + grow) * 2;
+    plates.strokeStyle = color;
+    plates.stroke(path);
+  }
+  plates.globalCompositeOperation = 'source-atop';
   for (let y = fy; y < ty; y++) for (let x = fx; x < tx; x++) {
     if (x % 2 || y % 2) continue;
-    ctx.fillStyle = chance(x, y) < 0.5 ? 'rgba(255,255,255,.045)' : 'rgba(8,12,44,.09)';
-    ctx.fillRect(x * TILE, y * TILE, TILE * 2, TILE * 2);
-    ctx.fillStyle = 'rgba(8,12,44,.28)';
-    ctx.fillRect(x * TILE, y * TILE, TILE * 2, 3);
-    ctx.fillRect(x * TILE, y * TILE, 3, TILE * 2);
-    ctx.fillRect(x * TILE + 12, y * TILE + 12, 6, 6);
-    ctx.fillRect(x * TILE + 142, y * TILE + 12, 6, 6);
+    plates.fillStyle = chance(x, y) < 0.5 ? 'rgba(255,255,255,.05)' : 'rgba(8,12,44,.1)';
+    plates.fillRect(x * TILE, y * TILE, TILE * 2, TILE * 2);
+    plates.fillStyle = 'rgba(8,12,44,.28)';
+    plates.fillRect(x * TILE, y * TILE, TILE * 2, 3);
+    plates.fillRect(x * TILE, y * TILE, 3, TILE * 2);
+    plates.fillRect(x * TILE + 12, y * TILE + 12, 6, 6);
+    plates.fillRect(x * TILE + 142, y * TILE + 12, 6, 6);
   }
-  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(steel, ox, oy);
+
+  // A bright rim with lamps
+  outline(34, INK, body);
+  outline(29, colors.rim, body);
+  ctx.setLineDash([54, 380]);
+  outline(20, colors.accent, body);
+  ctx.setLineDash([]);
+  outline(13, colors.rim, body);
+  outline(6, shade(colors.rim, 0.35), body);
+  ctx.restore();
+  for (const item of def.decor) if (!under(item[0]) && item[0] !== 'dome') ornament(ctx, level, item);
 
   // The tops of the walls, then the floor inside them
   outline(WALL + 6, INK);
@@ -277,9 +377,9 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
   outline(6, INK);
   for (const { rect } of def.halls) if (shown(area(rect))) floor(ctx, rect, colors.hall, colors.style, view);
   for (const [id, room] of Object.entries(def.rooms)) {
-    const [color, style] = id === 'main' ? { ship: ['#c3cade', 'tile'], base: ['#e7ebf5', 'tile'], snow: ['#eef5fd', 'snow'], airship: ['#d0a064', 'plank'], lab: ['#b6b0dc', 'tile'] }[def.theme] as [string, Style] : FLOORS[id];
+    const [color, style] = id === 'main' ? { ship: ['#c3cade', 'tile'], base: ['#e7ebf5', 'tile'], snow: ['#dfe8f4', 'tile'], airship: ['#d0a064', 'plank'], lab: ['#b6b0dc', 'tile'] }[def.theme] as [string, Style] : FLOORS[id];
     for (const door of room.doors) if (shown(area(door))) floor(ctx, door, shade(colors.hall, -0.12), 'tile', view);
-    for (const rect of room.rects) if (shown(area(rect))) floor(ctx, rect, color, style, view);
+    for (const rect of room.rects) if (shown(area(rect))) floor(ctx, rect, color, style, view, rect === room.rects[0] ? room.cut : undefined);
   }
   extras(ctx, level);
 
@@ -303,7 +403,7 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
   for (let y = fy; y < ty; y++) for (let x = fx; x < tx; x++) {
     if (!isFloor(x, y)) continue;
     const px = x * TILE, py = y * TILE;
-    if (!isFloor(x, y - 1)) {
+    if (isWall(x, y - 1)) {
       const g = ctx.createLinearGradient(0, py, 0, py + 38);
       g.addColorStop(0, 'rgba(8,12,44,.42)');
       g.addColorStop(1, 'rgba(8,12,44,0)');
@@ -311,30 +411,28 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
       ctx.fillRect(px, py, TILE, 38);
     }
     ctx.fillStyle = 'rgba(8,12,44,.13)';
-    if (!isFloor(x - 1, y)) ctx.fillRect(px, py, 11, TILE);
-    if (!isFloor(x + 1, y)) ctx.fillRect(px + TILE - 11, py, 11, TILE);
+    if (isWall(x - 1, y)) ctx.fillRect(px, py, 11, TILE);
+    if (isWall(x + 1, y)) ctx.fillRect(px + TILE - 11, py, 11, TILE);
   }
   for (let y = fy; y <= ty; y++) for (let x = fx - 40; x < tx; x++) {
-    if (!isFloor(x, y) || isFloor(x, y - 1) || (isFloor(x - 1, y) && !isFloor(x - 1, y - 1))) continue; // only the left end of each run
+    if (!isFloor(x, y) || !isWall(x, y - 1) || (isFloor(x - 1, y) && isWall(x - 1, y - 1))) continue; // only the left end of each run
     let end = x;
-    while (isFloor(end, y) && !isFloor(end, y - 1)) end++;
+    while (isFloor(end, y) && isWall(end, y - 1)) end++;
     wallFront(ctx, x * TILE, y * TILE, (end - x) * TILE, colors, x + y);
   }
 
-  // The names of the rooms, painted on the floor
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  for (const room of Object.values(def.rooms)) {
-    const [x, y, w, h] = area(room.rects[0]), size = Math.min(54, (w / room.name.length) * 1.25);
-    ctx.font = `600 ${size}px ${FONT}`;
-    ctx.fillStyle = 'rgba(12,17,48,.42)';
-    const half = ctx.measureText(room.name.toUpperCase()).width / 2 / TILE, cx = (x + w / 2) / TILE;
-    // The lowest row of tiles where nothing stands on the name
-    const free = (row: number) => ![...level.vents, ...Object.keys(level.stations).map((id) => { const s = stationSpot(level, id); return { x: s.x / TILE, y: s.y / TILE }; })].some((s) => Math.abs(s.y - row - 0.5) < 0.95 && Math.abs(s.x - cx) < half + 0.55)
-      && Array.from({ length: Math.ceil(half * 2) + 1 }, (_, i) => Math.floor(cx - half + i)).every((tx) => !level.blocksWalk(tx, row) && !level.blocksWalk(tx, row - 1));
-    let row = (y + h) / TILE - 1;
-    while (row > y / TILE && !free(row)) row--;
-    ctx.fillText(room.name.toUpperCase(), x + w / 2, (row > y / TILE ? row + 0.5 : (y + h) / TILE - 0.5) * TILE);
+  // The same for slanted corners: a straight piece of wall, leaning to one side
+  for (const { rects: [[x0, y0, x1]], cut = [0, 0, 0, 0] } of Object.values(def.rooms)) for (const [x, y, size, lean] of [[x0, y0 + cut[0], cut[0], -1], [x1 + 1 - cut[1], y0, cut[1], 1]]) {
+    if (!size || !shown([x * TILE, (y0 - 1) * TILE, size * TILE, (size + 1) * TILE])) continue;
+    ctx.save();
+    ctx.transform(1, lean, 0, 1, x * TILE, y * TILE);
+    const g = ctx.createLinearGradient(0, 0, 0, 38);
+    g.addColorStop(0, 'rgba(8,12,44,.42)');
+    g.addColorStop(1, 'rgba(8,12,44,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size * TILE, 38);
+    wallFront(ctx, 0, 0, size * TILE, colors, x + y);
+    ctx.restore();
   }
 
   for (const spot of level.vents) if (shown([spot.x * TILE, spot.y * TILE, 0, 0])) vent(ctx, spot);
@@ -343,13 +441,97 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
     if (!shown([x, y, w, h])) continue;
     softShadow(ctx, kind, x, y, w, h);
     put(ctx, PAINT[kind](w, h, def.theme, x + y), x, y);
-    if (kind === 'table') put(ctx, ICONS.button as Part[], x + w / 2, y + h / 2 - 22, 1.5, 2.6, 1);
+    if (kind === 'table') put(ctx, ICONS.button as Part[], x + w / 2, y + h / 2 + (def.theme === 'ship' || def.theme === 'airship' ? -22 : 36), 1.5, 2.6, 1);
   }
   for (const id of Object.keys(level.stations)) {
     const { x, y } = stationSpot(level, id);
     if (shown([x, y, 0, 0])) station(ctx, level, id);
   }
+  for (const [id, room] of Object.entries(def.rooms)) sign(ctx, level, id, room);
+  for (const item of def.decor) if (item[0] === 'dome') dome(ctx, item);
   ctx.restore();
+}
+
+/** Something that stands on the body or around it. Engines on the left side point to the left. */
+function ornament(ctx: Ctx, { def }: Level, [kind, x, y, w, h]: [string, number, number, number, number]) {
+  ctx.save();
+  ctx.translate(x * TILE, y * TILE);
+  if (kind === 'nozzle' ? x > def.w / 2 : kind.endsWith('pod') && x < def.w / 2) ctx.scale(-1, 1);
+  put(ctx, PAINT[kind](w * TILE, h * TILE, def.theme, x + y), (-w / 2) * TILE, (-h / 2) * TILE, 1, 6);
+  ctx.restore();
+}
+
+/** What stands on one tile of the ground between the rooms. `big` is the first of four tiles in a square. */
+function grow(ctx: Ctx, theme: Theme, x: number, y: number, big: boolean) {
+  const px = x * TILE, py = y * TILE, a = chance(x, y * 3), b = chance(y, x * 7), at = (by: number) => [px + (b - 0.5) * by, py + (a - 0.5) * by] as const;
+  if (theme === 'base') {
+    ctx.fillStyle = 'rgba(255,255,255,.07)';
+    for (let i = 0; i < 3; i++) ctx.beginPath(), ctx.ellipse(px + chance(x, i) * TILE, py + chance(i, y) * TILE, 16, 6, 0, 0, 7), ctx.fill();
+    if (a < 0.5) put(ctx, leafy(40, 44, 26 + a * 40, ['#4aa653', '#3b8f58', '#6bb24f'][Math.floor(b * 3)]), ...at(26), 1, 3.5);
+    else if (a > 0.88) put(ctx, [[circle(28, 34, 9) + circle(56, 46, 9) + circle(36, 62, 8), b < 0.5 ? PINK : YELLOW, null, 2.5], flat(circle(28, 34, 3) + circle(56, 46, 3) + circle(36, 62, 3), WHITE)], px, py);
+  } else if (theme === 'snow') {
+    if (a < 0.3) put(ctx, [flat(oval(40, 45, 40 + b * 26, 13), '#c9dbf1'), flat(oval(38, 41, 38 + b * 26, 12), WHITE)], ...at(30));
+    else if (a > 0.84) put(ctx, pine(40, 70, 0.6 + b * 0.25), ...at(16), 1, 3.5);
+    else if (b > 0.9) put(ctx, PAINT.rock(160, 80, theme, 0), px, py + 16, 0.55);
+  } else if (theme === 'lab') {
+    const home = chance(x & ~1, (y & ~1) * 3); // four tiles share one crystal or tank, or have rocks
+    if (home < 0.3 || home > 0.94) {
+      if (big) put(ctx, home < 0.3 ? PAINT.shards(170 + b * 60, 170 + b * 70, theme, 0) : PAINT.vat(130, 180, theme, x), px - 10 + b * 26, py - 30 - b * 40, 1, 4);
+    } else if (b < 0.24) put(ctx, [['M-40 26L-32-10L-6-28L26-18L42 8L36 26Z', '#54469a'], flat('M-40 26L-32-10L-14 2L-12 26Z', 'rgba(8,12,44,.3)')], px + 40, py + 44, 0.6 + a * 0.9);
+  } else if (big && a < 0.72) put(ctx, PAINT[a < 0.36 ? 'pipes' : a < 0.54 ? 'fan' : 'box'](160, 160, theme, x + y), px, py, 1, 4);
+}
+
+/** A glass dome over a room: a faint tint, a bright rim, ribs and two reflections. */
+function dome(ctx: Ctx, [, x, y, w, h]: [string, number, number, number, number]) {
+  const cx = x * TILE, base = (y + h * 0.26) * TILE, rx = (w / 2) * TILE, ry = h * 0.76 * TILE; // from the top of its box to the wall below the room
+  const arc = (r: number, from = Math.PI, to = Math.PI * 2, up = 1) => { ctx.beginPath(); ctx.ellipse(cx, base, rx * r, ry * up, 0, from, to); };
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.ellipse(cx, base, rx, ry, 0, Math.PI, Math.PI * 2);
+  ctx.ellipse(cx, base, rx, ry * 0.31, 0, 0, Math.PI);
+  ctx.fillStyle = 'rgba(120,205,255,.13)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(12,17,48,.75)';
+  ctx.lineWidth = 15;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(178,232,255,.95)';
+  ctx.lineWidth = 7;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(205,240,255,.32)';
+  ctx.lineWidth = 6;
+  for (const r of [0.36, 0.72]) arc(r), ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,.55)';
+  ctx.lineWidth = 16;
+  arc(0.9, Math.PI * 1.14, Math.PI * 1.32, 0.9), ctx.stroke();
+  arc(0.9, Math.PI * 1.36, Math.PI * 1.4, 0.9), ctx.stroke();
+}
+
+/** The sign of a room, on the lowest row of the floor where nothing stands on it. */
+const SIGNS: Record<string, readonly Part[]> = {
+  medbay: ICONS.vitals, medical: ICONS.vitals, security: ICONS.shield, reactor: ICONS.reactor, communications: ICONS.comms, electrical: ICONS.sabotage, vault: ICONS.lock, engine: ICONS.gear, navigation: ICONS.map, main: ICONS.people,
+  laboratory: flask(0, 4, SKY), labA: flask(0, 4, SKY), labB: flask(0, 4, PINK), chamber: flask(0, 4, SLIME), storage: crate(-19, -19, 38, 38, '#4fb56a'), cargo: crate(-19, -19, 38, 38, '#c98d4f'),
+  greenhouse: leaf(-16, 18, 34, -36, 0.42, GREEN), cafeteria: [['M-16-20V-6Q-16 0-11 1V20H-6V1Q-1 0-1-6V-20H-5V-7H-7V-20H-10V-7H-12V-20ZM8 20V-20Q18-14 17 3H13V20Z', WHITE]],
+  emergency: [['M0-21L22 18H-22Z', RED], ['M0-8V5M0 11V12', 'none', null, 0]], specimen: [[box(-13, -12, 26, 32, 7), '#a56bff'], [box(-15, -20, 30, 9, 3), STEEL]], dropship: [['M0-22Q14-8 12 12H-12Q-14-8 0-22Z', WHITE], ['M-12 4L-20 18H-10ZM12 4L20 18H10Z', RED], [circle(0, -4, 5), SKY]],
+  cockpit: [[circle(0, 0, 17) + circle(0, 0, 11), GOLD], ['M0-22V22M-22 0H22M-15-15L15 15M15-15L-15 15', 'none', null, 3.5], [circle(0, 0, 5), GOLD]],
+};
+SIGNS.kitchen = SIGNS.cafeteria;
+const MONITOR: Part[] = [[box(-20, -17, 40, 27, 5), DARK], [box(-15, -12, 30, 17, 2), SKY, null, 0], ['M-10 18H10M0 11V17', 'none', null, 4]];
+function sign(ctx: Ctx, level: Level, id: string, room: Level['def']['rooms'][string]) {
+  const [x, y, w, h] = area(room.rects[0]), size = 40, cx = x + w / 2;
+  ctx.font = `600 ${size}px ${FONT}`;
+  const text = ctx.measureText(room.name).width, wide = text + 96, half = wide / 2 / TILE, mid = cx / TILE;
+  const things = [...level.vents, ...Object.keys(level.stations).map((id) => { const s = stationSpot(level, id); return { x: s.x / TILE, y: s.y / TILE }; })];
+  const free = (row: number) => !things.some((s) => Math.abs(s.y - row - 0.5) < 0.95 && Math.abs(s.x - mid) < half + 0.55)
+    && Array.from({ length: Math.ceil(half * 2) + 1 }, (_, i) => Math.floor(mid - half + i)).every((tx) => !level.blocksWalk(tx, row) && !level.blocksWalk(tx, row - 1));
+  let row = (y + h) / TILE - 1;
+  while (row > y / TILE && !free(row)) row--;
+  const cy = (row > y / TILE ? row + 0.5 : (y + h) / TILE - 0.5) * TILE;
+  put(ctx, [[box(cx - wide / 2, cy - 31, wide, 62, 13), '#15235f'], [box(cx - wide / 2 + 6, cy - 25, wide - 12, 50, 9), 'none', null, 0]], 0, 0, 1, 4);
+  put(ctx, (SIGNS[id] ?? MONITOR) as Part[], cx - wide / 2 + 38, cy, 0.86, 2.6);
+  ctx.fillStyle = WHITE;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(room.name, cx - wide / 2 + 70, cy + 3);
 }
 
 /** The front of a wall: panels, a light strip and now and then a window or a pipe. */
@@ -398,15 +580,12 @@ function doorway(ctx: Ctx, level: Level, door: Rect, inside: Rect, accent: strin
 /** One-off decorations that make a map its own place. */
 function extras(ctx: Ctx, level: Level) {
   const { theme, table } = level.def, x = table.x * TILE, y = table.y * TILE;
-  if (theme === 'airship') { // the red carpet through the Main Hall
+  if (theme === 'airship') { // the long red carpet, from the Main Hall down to the Promenade
     ctx.fillStyle = '#c22f3f';
+    ctx.fillRect(30.1 * TILE, 3 * TILE, 3.8 * TILE, 17.5 * TILE);
     ctx.strokeStyle = GOLD;
     ctx.lineWidth = 9;
-    for (const [cx, cy, w, h] of [[29.7, 3, 4.6, 10], [22, 5.4, 20, 5.2]]) {
-      ctx.fillRect(cx * TILE, cy * TILE, w * TILE, h * TILE);
-      ctx.strokeRect(cx * TILE + 14, cy * TILE + 14, w * TILE - 28, h * TILE - 28);
-    }
-    ctx.fillRect(29.9 * TILE + 16, 3 * TILE + 24, 4.2 * TILE - 32, 10 * TILE - 48);
+    ctx.strokeRect(30.1 * TILE + 14, 3 * TILE + 14, 3.8 * TILE - 28, 17.5 * TILE - 28);
     return;
   }
   // rings around the meeting table
@@ -421,7 +600,7 @@ function extras(ctx: Ctx, level: Level) {
 
 // ---- What lies outside: a square picture that repeats without seams ----
 export const SKY_SIZE = 1024;
-export const SKY_COLOR: Record<Theme, string> = { ship: '#0b1040', base: '#5b6a92', snow: '#d6e5f6', airship: '#4f86de', lab: '#372a68' };
+export const SKY_COLOR: Record<Theme, string> = { ship: '#0b1040', base: '#5b6a92', snow: '#d6e5f6', airship: '#4f86de', lab: '#2f2459' };
 export function paintSky(ctx: Ctx, theme: Theme) {
   ctx.fillStyle = SKY_COLOR[theme];
   ctx.fillRect(0, 0, SKY_SIZE, SKY_SIZE);
@@ -463,7 +642,7 @@ export function paintSky(ctx: Ctx, theme: Theme) {
     scatter(26, 3, (i, s) => { ctx.fillStyle = ground[i % 2]; ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.ellipse(0, 0, 70 + s * 110, 22 + s * 34, s, 0, 7); ctx.fill(); });
     if (theme === 'base') scatter(13, 17, (_, s) => put(ctx, [[oval(0, 0, 30 + s * 44, 19 + s * 28), ground[1], null, 4], flat(oval(3, 5, 23 + s * 36, 13 + s * 21), ground[2])], 0, 0));
     if (theme === 'snow') scatter(12, 19, (_, s) => put(ctx, PAINT.rock(160, 80, theme, 0), 0, 0, 0.55 + s * 0.75));
-    if (theme === 'lab') scatter(11, 31, (i, s) => (i % 3 ? put(ctx, [['M-40 26L-32-10L-6-28L26-18L42 8L36 26Z', '#54469a'], flat('M-40 26L-32-10L-14 2L-12 26Z', 'rgba(8,12,44,.3)')], 0, 0, 0.7 + s) : put(ctx, PAINT.crystal(240, 240, theme, 0).slice(3), -120, -120, 0.35 + s * 0.3)));
+    if (theme === 'lab') scatter(11, 31, (i, s) => (i % 3 ? put(ctx, [['M-40 26L-32-10L-6-28L26-18L42 8L36 26Z', '#54469a'], flat('M-40 26L-32-10L-14 2L-12 26Z', 'rgba(8,12,44,.3)')], 0, 0, 0.7 + s) : put(ctx, PAINT.shards(240, 240, theme, 0), -120, -120, 0.35 + s * 0.3)));
   }
   ctx.globalAlpha = 1;
 }

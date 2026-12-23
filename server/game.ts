@@ -384,7 +384,7 @@ export class Game {
     const { level, locked } = this;
     for (const p of this.players) {
       const x = Math.floor(p.x), y = Math.floor(p.y);
-      if (p.out || !level.blocksWalk(x, y, locked)) continue;
+      if (p.out || level.slope(x, y) || !level.blocksWalk(x, y, locked)) continue;
       const free: Spot[] = [];
       for (let ty = y - 3; ty <= y + 3; ty++) for (let tx = x - 3; tx <= x + 3; tx++) if (!level.blocksWalk(tx, ty, locked)) free.push({ x: tx + 0.5, y: ty + 0.5 });
       const spot = free.sort((a, b) => dist(p, a) - dist(p, b))[0];

@@ -1,13 +1,15 @@
 import { type ReactNode, useMemo } from 'react';
 import { COLORS } from '../../shared/constants.ts';
-import type { Level, Rect } from '../../shared/level.ts';
+import { corners, type Level, type Rect } from '../../shared/level.ts';
 import type { View } from '../../shared/types.ts';
-import { box, circle } from '../art.ts';
+import { circle } from '../art.ts';
 import { needed, reach } from '../control.ts';
 import { latest, levelOf } from '../net.ts';
 import { useStore, useTicking } from '../store.ts';
 
-export const tiles = (list: Rect[]) => list.map(([x0, y0, x1, y1]) => box(x0, y0, x1 - x0 + 1, y1 - y0 + 1)).join('');
+const shape = (points: [number, number][]) => `M${points.map((p) => p.join(' ')).join('L')}Z`;
+export const tiles = (list: Rect[]) => list.map((rect) => shape(corners(rect))).join('');
+const roomShape = ({ rects, cut }: Level['def']['rooms'][string]) => shape(corners(rects[0], cut)) + tiles(rects.slice(1));
 export const middle = ([x0, y0, x1, y1]: Rect) => ({ x: (x0 + x1 + 1) / 2, y: (y0 + y1 + 1) / 2 });
 
 /** A drawing of the whole map: rooms, hallways and names. Whatever else it should show goes inside. */
@@ -15,10 +17,11 @@ export function Plan({ level, names = true, className = '', children }: { level:
   const { def } = level;
   const floor = useMemo(() => {
     const rooms = Object.values(def.rooms);
-    return { halls: tiles([...def.halls.map((h) => h.rect), ...rooms.flatMap((r) => r.doors)]), rooms: tiles(rooms.flatMap((r) => r.rects)) };
+    return { halls: tiles([...def.halls.map((h) => h.rect), ...rooms.flatMap((r) => r.doors)]), rooms: rooms.map(roomShape).join(''), body: shape(def.hull) };
   }, [def]);
   return (
-    <svg viewBox={`-1 -1 ${def.w + 2} ${def.h + 2}`} className={className} role="img" aria-label={`Map: ${def.name}`}>
+    <svg viewBox={`-1 -1 ${def.w + 2} ${def.h + 2}`} className={`overflow-visible ${className}`} role="img" aria-label={`Map: ${def.name}`}>
+      <path d={floor.body} fill="#1a2a66" stroke="#0c1130" strokeWidth="2" strokeLinejoin="round" /><path d={floor.body} fill="none" stroke="#5f7be0" strokeWidth=".7" strokeLinejoin="round" />
       <path d={floor.halls + floor.rooms} fill="none" stroke="#0c1130" strokeWidth="2.2" strokeLinejoin="round" />
       <path d={floor.halls + floor.rooms} fill="none" stroke="#7f9bff" strokeWidth="1.1" strokeLinejoin="round" />
       <path d={floor.halls} fill="#2c448f" /><path d={floor.rooms} fill="#3b5cc0" />
@@ -40,7 +43,7 @@ export function MyMap({ v, className }: { v: View; className?: string }) {
   const level = levelOf(v), { spot } = useStore(reach), { tasks, broken } = needed(v), mine = v.players.find((p) => p.id === v.you)!, k = v.hunt ? [] : latest()?.k ?? [], tracked = v.players.find((p) => p.id === v.me.mark);
   return (
     <Plan level={level} className={className}>
-      {v.doors && <path d={tiles([...level.def.rooms[v.doors.room].rects])} fill="#ef3e4a" opacity=".55" />}
+      {v.doors && <path d={roomShape(level.def.rooms[v.doors.room])} fill="#ef3e4a" opacity=".55" />}
       <Dots level={level} ids={tasks} r={1} fill="#ffc928" />
       <Dots level={level} ids={broken} r={1.4} fill="#ef3e4a" className="animate-glow" />
       {v.noise && <circle cx={v.noise.x} cy={v.noise.y} r="2" fill="none" stroke="#ff4a55" strokeWidth=".8" className="animate-glow" />}

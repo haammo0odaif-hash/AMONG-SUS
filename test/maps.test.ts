@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_PLAYERS, TASKS } from '../shared/constants.ts';
-import { dist, type Level } from '../shared/level.ts';
+import { MAX_PLAYERS, RADIUS, TASKS } from '../shared/constants.ts';
+import { corners, dist, inShape, type Level } from '../shared/level.ts';
 import { LEVELS, LOBBY } from '../shared/maps/index.ts';
-import { step } from '../shared/move.ts';
+import { ray, step } from '../shared/move.ts';
 import type { TaskType } from '../shared/types.ts';
 
 const around = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -88,6 +88,26 @@ for (const level of [...LEVELS, LOBBY]) {
     for (const [kind, x0, y0, x1, y1] of def.props) {
       assert.ok(x0 <= x1 && y0 <= y1, `${kind} is inside out`);
       assert.ok(level.roomAt({ x: x0 + 0.5, y: y0 + 0.5 }) && level.roomAt({ x: x1 + 0.5, y: y1 + 0.5 }), `${kind} at ${x0},${y0} is not in a room`);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) assert.ok(!level.blocksSight(x, y), `${kind} at ${x0},${y0} stands in a wall`);
     }
+    const floor = [...def.halls.map((h) => corners(h.rect)), ...Object.values(def.rooms).flatMap((r) => [corners(r.rects[0], r.cut), ...r.rects.slice(1).map((rect) => corners(rect))])];
+    for (const [x, y] of floor.flat()) for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) assert.ok(inShape(x + dx * 0.7, y + dy * 0.7, def.hull), `the wall at ${x},${y} sticks out of the body`);
   });
 }
+
+test('slanted walls: players slide along them, and nobody sees through them', () => {
+  const [level] = LEVELS, { rects: [[x0, , , y1]], cut } = level.def.rooms.cafeteria, size = cut![3], bottom = y1 + 1;
+  assert.ok(size);
+  const face = (p: { x: number; y: number }) => (p.x - x0 + bottom - p.y - size) / Math.SQRT2; // how far a point is from the slanted wall in the bottom left corner
+  const p = { x: x0 + 5.5, y: bottom - 0.5 };
+  for (let i = 0; i < 90; i++) { // walking left
+    step(level, p, -1, 0, 1);
+    assert.ok(face(p) > RADIUS - 0.01, `inside the wall at ${p.x}, ${p.y}`);
+  }
+  assert.ok(p.x < x0 + 0.5 && p.y < bottom - size + 0.2, `did not slide along the wall: ${p.x}, ${p.y}`);
+  const eye = { x: x0 + 4, y: bottom - 4 }, s = Math.SQRT1_2, half = { x: x0 + 0.9, y: bottom - size + 0.4 }; // `half` is in the open half of a slanted tile
+  assert.ok(Math.abs(ray(level, eye.x, eye.y, -s, s, 20) - face(eye)) < 1e-6);
+  assert.equal(ray(level, eye.x, eye.y, -s, s, 1), 1);
+  assert.ok(Math.abs(ray(level, half.x, half.y, -s, s, 20) - face(half)) < 1e-6);
+  assert.equal(ray(level, half.x, half.y, s, -s, 2), 2);
+});

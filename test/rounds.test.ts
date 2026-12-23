@@ -79,7 +79,10 @@ test('players sending anything at any time never break a round or learn a role',
       seen.add(`${game.phase} ${game.sabotage?.kind}`);
       if (q.out) seen.add(`out as ${q.role}`);
       if (game.phase === 'lobby') start();
-      if (game.phase === 'play' && !q.out) assert.ok(!game.level.blocksWalk(Math.floor(q.x), Math.floor(q.y), game.level.lock(game.doors?.room)), `${q.name} is in a wall at ${q.x}, ${q.y}`);
+      if (game.phase === 'play' && !q.out) {
+        const { level } = game, x = Math.floor(q.x), y = Math.floor(q.y);
+        assert.ok(level.slope(x, y) || !level.blocksWalk(x, y, level.lock(game.doors?.room)), `${q.name} is in a wall at ${q.x}, ${q.y}`);
+      }
       const { verdict, over, me, roles, ...rest } = game.viewFor(q);
       assert.ok(teamOf(me.role) === 'alien' || !me.mates.length);
       assert.ok(!anyRole.test(JSON.stringify(rest)));

@@ -11,7 +11,7 @@ import { nav } from './nav.ts';
 import { type Actor, type Fallen, happened, latest, levelOf, me, net, serverNow, visible, walk } from './net.ts';
 
 const CHUNK = 12; // tiles per side of one map picture, small enough for every iPad's graphics chip
-const MARGIN = 2; // tiles painted around a map, for its hull
+const MARGIN = 2; // at least this many tiles are painted around a map
 const DARK = 0x070b26, DARKNESS = 0.86;
 const DOLL = 0.57; // astronauts are drawn at 2 pixels per unit and shown at this scale
 const FAR = 90; // tiles; further than any map is wide
@@ -245,7 +245,8 @@ class World extends Phaser.Scene {
     for (const doll of this.dolls.values()) doll.destroy();
     this.dolls.clear();
     const { w, h, def } = level;
-    for (let x = -MARGIN; x < w + MARGIN; x += CHUNK) for (let y = -MARGIN; y < h + MARGIN; y += CHUNK) this.unpainted.push({ x, y });
+    const [cols, rows] = [w, h].map((n) => Math.ceil((n + 2 * MARGIN) / CHUNK)), left = (w - cols * CHUNK) / 2, top = (h - rows * CHUNK) / 2; // centered on the map, so engines and rocks get what is left over
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) this.unpainted.push({ x: left + i * CHUNK, y: top + j * CHUNK });
     const start = net.get().view!.phase === 'reveal' ? def.table : me;
     this.unpainted.sort((a, b) => dist({ x: b.x + CHUNK / 2, y: b.y + CHUNK / 2 }, start) - dist({ x: a.x + CHUNK / 2, y: a.y + CHUNK / 2 }, start));
     this.sky.setTexture(this.canvas(`sky ${def.theme}`, SKY_SIZE, SKY_SIZE, (ctx) => paintSky(ctx, def.theme)));
@@ -423,11 +424,12 @@ class World extends Phaser.Scene {
     if (this.cornersFor !== key) {
       this.cornersFor = key;
       this.corners = [];
-      const wall = (tx: number, ty: number) => level.blocksSight(tx, ty, locked);
-      for (let cy = 0; cy <= level.h; cy++) for (let cx = 0; cx <= level.w; cx++) {
-        const a = wall(cx - 1, cy - 1), b = wall(cx, cy - 1), c = wall(cx - 1, cy), d = wall(cx, cy), n = +a + +b + +c + +d;
-        if (n === 1 || n === 3 || (n === 2 && a === d)) this.corners.push({ x: cx, y: cy });
-      }
+      // A corner is where walls meet at an angle. A slanted tile is half a wall, so both its answers count.
+      const meets = (cx: number, cy: number, half: boolean) => {
+        const [a, b, c, d] = [[-1, -1], [0, -1], [-1, 0], [0, 0]].map(([dx, dy]) => level.blocksSight(cx + dx, cy + dy, locked) && (half || !level.slope(cx + dx, cy + dy))), n = +a + +b + +c + +d;
+        return n === 1 || n === 3 || (n === 2 && a === d);
+      };
+      for (let cy = 0; cy <= level.h; cy++) for (let cx = 0; cx <= level.w; cx++) if (meets(cx, cy, true) || meets(cx, cy, false)) this.corners.push({ x: cx, y: cy });
     }
     const angles = Array.from({ length: 96 }, (_, i) => (i / 96) * Math.PI * 2 - Math.PI);
     for (const c of this.corners) {
@@ -437,15 +439,20 @@ class World extends Phaser.Scene {
     }
     angles.sort((a, b) => a - b);
     const rays = angles.map((a) => {
-      const cos = Math.cos(a), sin = Math.sin(a), d = ray(level, x, y, cos, sin, range, locked), hy = y + sin * d;
+      const cos = Math.cos(a), sin = Math.sin(a), d = ray(level, x, y, cos, sin, range, locked), hx = x + cos * d, hy = y + sin * d;
+      const slant = d < range && level.slope(Math.floor(hx + cos * 1e-6), Math.floor(hy + sin * 1e-6))?.y === -1; // a slanted corner that faces us
       const wall = d < range && sin < 0 && Math.abs(hy - Math.round(hy)) < 1e-6 ? Math.round(hy) : 0; // the row of a wall whose front we see from below
-      return { a, x: (x + cos * (d + 0.12)) * TILE, y: (y + sin * (d + 0.12)) * TILE, wall, open: d >= range }; // a little further, so the edge of nearby walls stays lit
+      return { a, x: (x + cos * (d + 0.12)) * TILE, y: (y + sin * (d + 0.12)) * TILE, wall, open: d >= range, slant, hx: hx * TILE, hy: hy * TILE }; // a little further, so the edge of nearby walls stays lit
     });
     const front = (x1: number, x2: number, wall: number) => g.fillRect(Math.min(x1, x2), wall * TILE - FACE, Math.abs(x2 - x1), FACE);
     rays.forEach((p, i) => {
       const q = rays[(i + 1) % rays.length];
       g.fillTriangle(x * TILE, y * TILE, p.x, p.y, q.x, q.y);
       if (p.wall && p.wall === q.wall) return void front(p.x, q.x, p.wall);
+      if (p.slant && q.slant && Math.abs(Math.abs(q.hx - p.hx) - Math.abs(q.hy - p.hy)) < 1e-3) { // both on the same slanted wall
+        g.fillTriangle(p.hx, p.hy, q.hx, q.hy, q.hx, q.hy - FACE);
+        return void g.fillTriangle(p.hx, p.hy, q.hx, q.hy - FACE, p.hx, p.hy - FACE);
+      }
       // Along a wall, sight ends somewhere between two rays. Its front goes on up to that point.
       const wall = q.a - p.a < 0.001 ? 0 : p.wall && q.open ? p.wall : q.wall && p.open ? q.wall : 0;
       if (!wall) return;
