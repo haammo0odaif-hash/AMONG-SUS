@@ -37,7 +37,7 @@ test('a body can be reported from nearby, not from afar, through a wall, or by a
   assert.equal(game.phase, 'play', 'too far away');
   act(p[1], 'report');
   assert.equal(game.phase, 'play', 'nobody reports themselves');
-  Object.assign(p[2], { x: 37.5, y: 14.5 }); // in Admin, behind the lower wall of the Cafeteria
+  Object.assign(p[2], { x: 37.5, y: 14.5 }); // in the hall, behind the lower wall of the Cafeteria
   Object.assign(game.bodies[0], { x: 37.5, y: 12.2 });
   act(p[2], 'report');
   assert.equal(game.phase, 'play', 'behind the wall');

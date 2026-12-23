@@ -1,6 +1,6 @@
 import qrcode from 'qrcode-generator';
 import { type ReactNode, useMemo, useState } from 'react';
-import { ROLES } from '../../shared/constants.ts';
+import { COLORS, ROLES } from '../../shared/constants.ts';
 import type { View } from '../../shared/types.ts';
 import type { IconName } from '../art.ts';
 import { play } from '../audio.ts';
@@ -15,7 +15,7 @@ import { Repair, TaskCard } from '../tasks/Card.tsx';
 import { Astronaut, Button, Head, Icon, Popup } from '../ui.tsx';
 import { AlarmChip } from './Alert.tsx';
 import { Chat } from './Chat.tsx';
-import { middle, MyMap, Plan } from './Plan.tsx';
+import { ButtonSign, DoorSign, middle, MyMap, Plan, TaskSign, VentSign } from './Plan.tsx';
 
 /** The card that lies over the game, if one is open. */
 export function Popups({ v }: { v: View }) {
@@ -46,7 +46,7 @@ export function Popups({ v }: { v: View }) {
     case 'map': return card(levelOf(v).def.name, 'map', 'w-[64rem]', (
       <>
         <MyMap v={v} className="max-h-[calc(100dvh-13rem)] w-full" />
-        <p className="mt-2 flex flex-wrap justify-center gap-6 text-lg"><Key color="#ffc928">your tasks</Key><Key color="#ef3e4a">needs repair</Key><Key color="#fff">you</Key></p>
+        <Legend you={COLORS[v.players.find((p) => p.id === v.you)!.look.color].hex} />
       </>));
     case 'sabotage': return card('Sabotage', 'sabotage', 'w-[64rem]', <SabotageMap v={v} />);
     case 'chat': return card('Ghost chat', 'chat', 'w-[40rem] h-[40rem] flex-col [&[open]]:flex', <Chat v={v} />);
@@ -59,7 +59,14 @@ export function Popups({ v }: { v: View }) {
   }
 }
 
-const Key = ({ color, children }: { color: string; children: ReactNode }) => <span className="flex items-center gap-2"><i className="size-4 rounded-full border-2 border-ink" style={{ background: color }} />{children}</span>;
+const Key = ({ name, children }: { name: string; children: ReactNode }) => <li className="flex items-center gap-1.5"><svg viewBox="-1.5 -1.5 3 3" className="size-7" aria-hidden="true">{children}</svg>{name}</li>;
+/** What the signs on the map mean. */
+const Legend = ({ you }: { you: string }) => (
+  <ul className="mt-2 flex flex-wrap justify-center gap-x-5 text-lg">
+    <Key name="Your task"><TaskSign x={0} y={0} mine /></Key><Key name="Task"><TaskSign x={0} y={0} /></Key><Key name="Vent"><VentSign x={0} y={0} /></Key><Key name="Door"><DoorSign rect={[-1.5, -0.5, 0.5, -0.5]} /></Key>
+    <Key name="Emergency button"><ButtonSign x={0} y={0} /></Key><Key name="Needs repair"><circle r="1.2" fill="#ef3e4a" stroke="#0c1130" strokeWidth=".3" /></Key><Key name="You"><circle r="1.1" fill={you} stroke="#fff" strokeWidth=".4" /></Key>
+  </ul>
+);
 
 /** The room's rules. The host may change them in the lobby, and their game remembers them for next time. */
 function Rules({ v }: { v: View }) {

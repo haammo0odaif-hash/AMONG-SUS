@@ -40,6 +40,26 @@ for (const level of [...LEVELS, LOBBY]) {
   });
   if (!game) continue;
 
+  test(`${def.name}: the open floor is at least 3 tiles wide everywhere, and cameras see nothing else`, () => {
+    /** Floor outside the rooms. Half of a slanted tile is enough. */
+    const open = (x: number, y: number) => (!level.blocksWalk(x, y) || !!level.slope(x, y)) && !level.roomAt({ x: x + 0.5, y: y + 0.5 }) && !doors.has(y * level.w + x);
+    const doors = new Set<number>(), square = [-1, 0, 1], wide = new Set<number>();
+    for (const [x0, y0, x1, y1] of Object.values(def.rooms).flatMap((room) => room.doors)) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) doors.add(y * level.w + x);
+    const middles = free(level).map((key) => [key % level.w, Math.floor(key / level.w)]).filter(([x, y]) => square.every((dy) => square.every((dx) => open(x + dx, y + dy))));
+    for (const [x, y] of middles) for (const dy of square) for (const dx of square) wide.add((y + dy) * level.w + x + dx);
+    for (const key of free(level)) if (open(key % level.w, Math.floor(key / level.w))) assert.ok(wide.has(key), `narrow at ${key % level.w},${Math.floor(key / level.w)}`);
+    // Someone three tiles wide gets everywhere too.
+    const seen = new Set<string>(), all = new Set(middles.map(String)), todo = [middles[0]];
+    for (let at = todo.pop(); at; at = todo.pop()) if (all.has(String(at)) && !seen.has(String(at))) seen.add(String(at)), todo.push(...around.map(([dx, dy]) => [at![0] + dx, at![1] + dy]));
+    assert.deepEqual([...all].filter((at) => !seen.has(at)), [], 'there is a narrow passage');
+
+    for (const { name, rect: [x0, y0, x1, y1] } of def.halls) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      for (const [px, py] of [[x + 0.01, y + 0.01], [x + 0.99, y + 0.01], [x + 0.01, y + 0.99], [x + 0.99, y + 0.99]]) assert.ok(!level.roomAt({ x: px, y: py }), `${name} looks into a room at ${x},${y}`);
+      assert.ok(!level.blocksSight(x, y) || level.slope(x, y), `${name} has a wall in it at ${x},${y}`);
+      assert.ok(!doors.has(y * level.w + x), `${name} has a door in it at ${x},${y}`);
+    }
+  });
+
   test(`${def.name}: a blocked hallway always leaves a way round`, () => {
     for (const { name, rect: [x0, y0, x1, y1] } of def.halls) {
       const wide = x1 - x0 > y1 - y0, middle = Math.floor(wide ? (x0 + x1) / 2 : (y0 + y1) / 2);
@@ -87,13 +107,21 @@ for (const level of [...LEVELS, LOBBY]) {
     }
     for (const [kind, x0, y0, x1, y1] of def.props) {
       assert.ok(x0 <= x1 && y0 <= y1, `${kind} is inside out`);
-      assert.ok(level.roomAt({ x: x0 + 0.5, y: y0 + 0.5 }) && level.roomAt({ x: x1 + 0.5, y: y1 + 0.5 }), `${kind} at ${x0},${y0} is not in a room`);
+      assert.equal(level.roomAt({ x: x0 + 0.5, y: y0 + 0.5 }), level.roomAt({ x: x1 + 0.5, y: y1 + 0.5 }), `${kind} at ${x0},${y0} is only half in a room`);
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) assert.ok(!level.blocksSight(x, y), `${kind} at ${x0},${y0} stands in a wall`);
     }
-    const floor = [...def.halls.map((h) => corners(h.rect)), ...Object.values(def.rooms).flatMap((r) => [corners(r.rects[0], r.cut), ...r.rects.slice(1).map((rect) => corners(rect))])];
+    const floor = [...def.floor.map(([rect, cut]) => corners(rect, cut)), ...Object.values(def.rooms).flatMap((r) => [corners(r.rects[0], r.cut), ...r.rects.slice(1).map((rect) => corners(rect))])];
     for (const [x, y] of floor.flat()) for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) assert.ok(inShape(x + dx * 0.7, y + dy * 0.7, def.hull), `the wall at ${x},${y} sticks out of the body`);
   });
 }
+
+test('what a slanted corner cuts off does not belong to the room', () => {
+  const [level] = LEVELS, { rects: [[x0, y0]], cut } = level.def.rooms.storage, size = cut![0];
+  assert.ok(size >= 3);
+  assert.equal(level.roomAt({ x: x0 + size / 2 + 0.3, y: y0 + size / 2 + 0.3 }), 'storage', 'inside, close to the slanted wall');
+  assert.equal(level.roomAt({ x: x0 + 0.5, y: y0 + 0.5 }), undefined, 'outside, in the corner');
+  assert.ok(!level.blocksWalk(x0, y0), 'that corner is open floor');
+});
 
 test('slanted walls: players slide along them, and nobody sees through them', () => {
   const [level] = LEVELS, { rects: [[x0, , , y1]], cut } = level.def.rooms.cafeteria, size = cut![3], bottom = y1 + 1;

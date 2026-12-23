@@ -18,9 +18,9 @@ export interface MapDef {
   floor: [rect: Rect, cut?: Cut][];
   /** A room can be made of several rectangles, and the first one can have slanted corners. A door between two rooms is listed in both. */
   rooms: Record<string, { name: string; rects: Rect[]; cut?: Cut; doors: Rect[] }>;
-  /** Parts of the floor outside the rooms that have a name. They are what the security cameras can watch. */
+  /** Parts of the open floor that have a name. They are what the security cameras can watch, so none may reach into a room. */
   halls: { name: string; rect: Rect }[];
-  /** Furniture. It blocks walking, but not sight. */
+  /** Furniture, in the rooms and along the walls of the open floor. It blocks walking, but not sight. */
   props: [kind: string, ...rect: Rect][];
   /** Everything that can be used. The name says what for: "wiring2" is the second wiring panel. */
   stations: Record<string, [x: number, y: number]>;
@@ -78,7 +78,6 @@ export class Level {
     const middle = ([x, y]: [number, number]) => ({ x: x + 0.5, y: y + 0.5 });
     this.stations = Object.fromEntries(Object.entries(def.stations).map(([id, at]) => [id, middle(at)]));
     this.vents = def.vents.flatMap((list, net) => list.map((at) => ({ ...middle(at), net })));
-    for (const hall of def.halls) this.open(hall.rect);
     for (const [rect, cut] of def.floor) this.open(rect, cut);
     const rooms = Object.values(def.rooms);
     for (const { rects, cut } of rooms) rects.forEach((rect, i) => this.enclose(rect, i ? undefined : cut));
@@ -128,8 +127,12 @@ export class Level {
   slope(x: number, y: number): Spot | undefined {
     return this.outside(x, y) ? undefined : CORNERS[this.grid[y * this.w + x] - SLANTED];
   }
+  /** The room a place is in. What a slanted corner cuts off is outside, up to the middle of the wall. */
   roomAt({ x, y }: Spot) {
-    return this.roomIds.find((id) => this.def.rooms[id].rects.some((rect) => inRect(x, y, rect)));
+    return this.roomIds.find((id) => {
+      const { rects, cut } = this.def.rooms[id];
+      return rects.some((rect, i) => inRect(x, y, rect) && (i || !cut || CORNERS.every((corner, c) => (corner.x < 0 ? x - rect[0] : rect[2] + 1 - x) + (corner.y < 0 ? y - rect[1] : rect[3] + 1 - y) >= cut[c] - 1)));
+    });
   }
   /** Two SVG paths: the line between the walls and all floor, and the floor outside the rooms. `u` is the size of a tile. */
   draw(u = 1) {

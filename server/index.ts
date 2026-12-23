@@ -37,7 +37,7 @@ const io = new Server(http, {
 });
 const closeRooms = serveRooms(io);
 
-http.listen(port, '0.0.0.0', () => console.log(`Space Suspects is running on http://localhost:${port}`));
+http.listen(port, '0.0.0.0', () => console.log(`Space Suspects is running on ${process.env.RENDER_EXTERNAL_URL || `http://localhost:${port}`}`)); // Render tells every service its own address
 
 // Render sends SIGTERM before it replaces the server, for example after a new version was pushed.
 process.on('SIGTERM', () => {

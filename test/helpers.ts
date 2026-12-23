@@ -98,7 +98,7 @@ export function run(game: Game, seconds: number) {
 }
 
 /** Places on the Spaceship, each in another room or hallway, with free floor to the right. */
-const APART = [[10.5, 8.5], [36.5, 8.5], [50.5, 8.5], [7.5, 16.5], [18.5, 18.5], [38.5, 18.5], [56.5, 19.5], [7.5, 30.5], [26.5, 33.5], [48.5, 34.5], [12.5, 22.5], [31.5, 23.5], [52.5, 24.5], [20.5, 6.5], [43.5, 23.5]];
+const APART = [[10.5, 8.5], [36.5, 8.5], [50.5, 8.5], [7.5, 16.5], [17.5, 21.5], [38.5, 19.5], [55.5, 19.5], [12.5, 34.5], [26.5, 33.5], [48.5, 34.5], [12.5, 22.5], [31.5, 23.5], [52.5, 24.5], [20.5, 6.5], [43.5, 26.5]];
 export const apart = (p: Player[]) => p.forEach((q, i) => Object.assign(q, { x: APART[i][0], y: APART[i][1] }));
 
 /** Starts a round on the Spaceship with these roles (the first is an Impostor, everyone else a Crewmate), all far apart. */

@@ -5,6 +5,7 @@ export const TILE = 80; // world pixels per tile
 export const FONT = '"Fredoka Variable", ui-rounded, system-ui, sans-serif';
 const FACE = 62; // how much of a wall's front can be seen above the floor below it
 const WALL = 0.62 * TILE; // how far walls reach beyond the floor
+const UPPER = 20; // the Airship's floor is golden above this row
 
 type Ctx = CanvasRenderingContext2D;
 type Theme = Level['def']['theme'];
@@ -18,13 +19,13 @@ const THEMES: Record<Theme, Colors> = {
   airship: { hull: '#9c2233', rim: '#d5505f', yard: '#5f1726', wall: '#4d2738', face: '#8f4555', hall: '#b7b0b6', accent: '#ffcf3a', style: 'tile', round: 3.6 },
   lab: { hull: '#443a76', rim: '#8072cb', yard: '#2b2157', wall: '#3d356c', face: '#766abb', hall: '#b7b6d6', accent: '#d17bff', style: 'tile', round: 1 },
 };
-/** Floors that differ from the hallway: color and pattern. */
+/** The floor of each room: color and pattern. Dark, so the rooms stand out from the bright hallways, except where people meet, heal or do research. */
 const FLOORS: Record<string, [string, Style]> = {
-  medbay: ['#bfe0e0', 'checker'], medical: ['#d9e6e4', 'checker'], laboratory: ['#c9d6ea', 'checker'], labA: ['#bdc4ea', 'checker'], labB: ['#c9bdea', 'checker'],
-  cafeteria: ['#c9ccd6', 'tile'], navigation: ['#6c80bb', 'panel'], cockpit: ['#8a93bd', 'panel'], reactor: ['#77708f', 'grate'], engine: ['#7b7f99', 'grate'], chamber: ['#7a70a6', 'grate'],
-  security: ['#65759d', 'panel'], admin: ['#4b68b8', 'carpet'], administration: ['#5179bb', 'carpet'], control: ['#5e60b8', 'panel'], office: ['#c0915c', 'plank'],
-  electrical: ['#7d7c78', 'panel'], storage: ['#8c8a80', 'panel'], cargo: ['#8a705a', 'panel'], communications: ['#7c79b4', 'panel'], greenhouse: ['#a5cc93', 'tile'], specimen: ['#9d8fcb', 'checker'],
-  dropship: ['#8d9bbd', 'panel'], vault: ['#c2a55e', 'checker'], kitchen: ['#dcd6c6', 'checker'], emergency: ['#b0647c', 'panel'], bay: ['#7c89ad', 'panel'],
+  medbay: ['#bfe0e0', 'checker'], medical: ['#d9e6e4', 'checker'], laboratory: ['#c9d6ea', 'checker'], labA: ['#bdc4ea', 'checker'], labB: ['#c9bdea', 'checker'], cafeteria: ['#c9ccd6', 'tile'], greenhouse: ['#a5cc93', 'tile'],
+  navigation: ['#36497f', 'panel'], cockpit: ['#414b78', 'panel'], reactor: ['#584b6e', 'grate'], engine: ['#4f5677', 'grate'], chamber: ['#493d78', 'grate'],
+  security: ['#37456c', 'panel'], admin: ['#2f478f', 'carpet'], administration: ['#2d4f8a', 'carpet'], control: ['#3a3b87', 'panel'], office: ['#6b4a30', 'plank'],
+  electrical: ['#575860', 'panel'], storage: ['#5d5a50', 'panel'], cargo: ['#5e4835', 'panel'], communications: ['#48447d', 'panel'], specimen: ['#53438a', 'checker'],
+  dropship: ['#43517a', 'panel'], vault: ['#6d5726', 'checker'], kitchen: ['#565062', 'checker'], emergency: ['#6c3048', 'panel'], bay: ['#7c89ad', 'panel'],
 };
 
 const area = ([x0, y0, x1, y1]: Rect) => [x0 * TILE, y0 * TILE, (x1 - x0 + 1) * TILE, (y1 - y0 + 1) * TILE] as const;
@@ -202,6 +203,14 @@ const PAINT: Record<string, (w: number, h: number, theme: Theme, seed: number) =
     return [[box(10, y + 2, w - 20, 74, 12), '#3f4b78'], [box(16, y + 10, w - 32, 50, 14), c, null, 2.5], flat(circle(w / 2 - 6, y + 44, 5) + circle(w / 2 + 8, y + 30, 4) + circle(w / 2 - 2, y + 22, 3), 'rgba(255,255,255,.7)'), flat(box(22, y + 16, 6, 34, 3), 'rgba(255,255,255,.5)')];
   }).flat(),
   planter: (w, h) => [...block(6, 6, w - 12, h - 10, '#e5ebf7', 20, 14), [box(18, 18, w - 36, h - 56, 10), '#6b4a2f', null, 3], ...Array.from({ length: Math.floor(h / 70) }, (_, i) => [...leafy(48, 52 + i * 66, 28, i % 2 ? '#3fae52' : '#66c24a'), ...leafy(w - 50, 44 + i * 66, 27, i % 2 ? '#7acb3f' : '#38a35e')]).flat(), [circle(48, 40, 7) + circle(w - 44, 100, 7) + circle(56, 180, 7), PINK, null, 2]],
+  /** A long box of plants, or of crystals in the lab, that stands along a wall. */
+  garden: (w, h, theme, seed) => {
+    const lab = theme === 'lab', n = Math.round(Math.max(w, h) / 62), at = (i: number) => (w >= h ? [(w / n) * (i + 0.5), h * 0.42] : [w / 2, (h / n) * (i + 0.5) - 6]);
+    return [...block(3, 12, w - 6, h - 16, { base: '#e5ebf7', airship: '#a8622f', lab: '#4a4186', snow: '#8fb4e0', ship: STEEL }[theme], 20, 13), ...Array.from({ length: n }, (_, i) => {
+      const [x, y] = at(i), c = Math.floor(chance(i, seed) * 3);
+      return lab ? [...shard(x - 12, y + 16, 9, 40, -6, '#7dd8ff'), ...shard(x + 6, y + 18, 13, 66, 3, ['#c86bff', '#ff9bf0', '#b45cff'][c])] : leafy(x, y, 30, ['#3fae52', '#66c24a', '#38a35e'][c]);
+    }).flat()];
+  },
   tree: (w, h, theme) => (theme === 'snow'
     ? [...drum(w / 2, h - 34, 60, 22, '#8fb4e0', 12), ...pine(w / 2, h - 30, 0.8)]
     : [...drum(w / 2, h - 44, 46, 24, theme === 'airship' ? '#b5703a' : WHITE, 22), ...leafy(w / 2, h / 2 - 14, 64, theme === 'airship' ? '#4aa04f' : '#4dbb5f')]),
@@ -287,8 +296,9 @@ export function stationSpot(level: Level, id: string): Spot {
 function station(ctx: Ctx, level: Level, id: string) {
   const { x, y } = stationSpot(level, id), kind = stationIcon(id);
   if (kind === 'scan') return put(ctx, [...drum(0, -4, 60, 40, '#3f8fd6', 9), [oval(0, -4, 44, 28), '#9fe6ff', null, 3], flat(oval(0, -4, 27, 16), WHITE)], x, y);
-  const urgent = kind === 'reactor' || kind === 'oxygen' || kind === 'lights' || kind === 'comms', watch = kind === 'cameras' || kind === 'vitals' || kind === 'radar';
-  put(ctx, [[box(-37, -37, 74, 74, 13), urgent ? '#c23446' : watch ? '#1f7a5c' : '#2b3a78'], [box(-29, -29, 58, 58, 9), urgent ? '#5a1430' : watch ? '#0c3b33' : '#101a54', null, 2.5]], x, y);
+  // Red is for repairs after a sabotage, blue for the security systems, green for tasks
+  const [frame, back] = ['reactor', 'oxygen', 'lights', 'comms'].includes(kind) ? ['#e0384a', '#5a1430'] : ['cameras', 'vitals', 'radar'].includes(kind) ? ['#2f86ff', '#0d2a66'] : ['#2fc15a', '#0d3b2a'];
+  put(ctx, [[box(-38, -38, 76, 76, 14), frame], flat(box(-32, -34, 64, 5, 2.5), 'rgba(255,255,255,.4)'), [box(-28, -28, 56, 56, 8), back, null, 2.5]], x, y);
   put(ctx, ICONS[kind] as Part[], x, y, 1.02, 2.2, 1);
 }
 
@@ -325,8 +335,10 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
   outline(9, INK, body);
   ctx.save();
   ctx.clip(body);
-  ctx.fillStyle = colors.yard;
+  ctx.fillStyle = shade(colors.hull, -0.2);
   ctx.fillRect(ox, oy, width, height);
+  ctx.fillStyle = colors.yard;
+  for (let y = fy - 1; y <= ty; y++) for (let x = fx - 1; x <= tx; x++) if (yard(x, y)) ctx.fillRect((x - 0.5) * TILE, (y - 0.5) * TILE, 2 * TILE, 2 * TILE);
   for (let y = fy - 1; y < ty; y++) for (let x = fx - 1; x < tx; x++) if (yard(x, y)) grow(ctx, def.theme, x, y, !(x % 2 || y % 2) && yard(x + 1, y) && yard(x, y + 1) && yard(x + 1, y + 1));
 
   // Riveted plates around the rooms and along the edge, in one piece
@@ -371,6 +383,14 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
   outline(WALL - 7, colors.wall);
   outline(6, INK);
   floor(ctx, [0, 0, level.w - 1, level.h - 1], colors.hall, colors.style, view, halls);
+  if (def.theme === 'airship') { // the upper decks shine like gold
+    ctx.save();
+    ctx.clip(halls);
+    floor(ctx, [0, 0, level.w - 1, UPPER - 1], '#d6ad5f', 'checker', view);
+    ctx.fillStyle = '#8f4555';
+    ctx.fillRect(0, UPPER * TILE - 6, level.w * TILE, 12);
+    ctx.restore();
+  }
   for (const [id, room] of Object.entries(def.rooms)) {
     const [color, style] = id === 'main' ? { ship: ['#c3cade', 'tile'], base: ['#e7ebf5', 'tile'], snow: ['#dfe8f4', 'tile'], airship: ['#d0a064', 'plank'], lab: ['#b6b0dc', 'tile'] }[def.theme] as [string, Style] : FLOORS[id];
     for (const door of room.doors) if (shown(area(door))) floor(ctx, door, shade(colors.hall, -0.12), 'tile', view);
@@ -387,6 +407,7 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
   ctx.lineWidth = 7;
   for (const { rect } of def.halls) {
     const [x, y, w, h] = area(rect);
+    if (Math.min(w, h) > 5 * TILE) continue; // a square, not a hallway
     ctx.setLineDash([30, 34]);
     ctx.beginPath();
     if (w >= h) ctx.moveTo(x + 40, y + h / 2), ctx.lineTo(x + w - 40, y + h / 2);
@@ -436,6 +457,7 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
     ctx.restore();
   }
 
+  for (const at of signSpots(level)) if (shown([(at.x - 3) * TILE, at.y * TILE, 6 * TILE, 4 * TILE])) sign(ctx, at);
   for (const spot of level.vents) if (shown([spot.x * TILE, spot.y * TILE, 0, 0])) vent(ctx, spot);
   for (const [kind, ...rect] of def.props) {
     const [x, y, w, h] = area(rect);
@@ -448,7 +470,6 @@ export function paintMap(ctx: Ctx, level: Level, ox: number, oy: number) {
     const { x, y } = stationSpot(level, id);
     if (shown([x, y, 0, 0])) station(ctx, level, id);
   }
-  for (const [id, room] of Object.entries(def.rooms)) sign(ctx, level, id, room);
   for (const item of def.decor) if (item[0] === 'dome') dome(ctx, item);
   ctx.restore();
 }
@@ -507,32 +528,54 @@ function dome(ctx: Ctx, [, x, y, w, h]: [string, number, number, number, number]
   arc(0.9, Math.PI * 1.36, Math.PI * 1.4, 0.9), ctx.stroke();
 }
 
-/** The sign of a room, on the lowest row of the floor where nothing stands on it. */
+/** The picture on the sign of each room, about 40 units wide. */
 const SIGNS: Record<string, readonly Part[]> = {
   medbay: ICONS.vitals, medical: ICONS.vitals, security: ICONS.shield, reactor: ICONS.reactor, communications: ICONS.comms, electrical: ICONS.sabotage, vault: ICONS.lock, engine: ICONS.gear, navigation: ICONS.map, main: ICONS.people,
   laboratory: flask(0, 4, SKY), labA: flask(0, 4, SKY), labB: flask(0, 4, PINK), chamber: flask(0, 4, SLIME), storage: crate(-19, -19, 38, 38, '#4fb56a'), cargo: crate(-19, -19, 38, 38, '#c98d4f'),
   greenhouse: leaf(-16, 18, 34, -36, 0.42, GREEN), cafeteria: [['M-16-20V-6Q-16 0-11 1V20H-6V1Q-1 0-1-6V-20H-5V-7H-7V-20H-10V-7H-12V-20ZM8 20V-20Q18-14 17 3H13V20Z', WHITE]],
+  admin: [[box(-16, -18, 32, 39, 5), '#dfe7fb'], [box(-9, -23, 18, 10, 3), STEEL], flat('M-9-6H9V-2H-9ZM-9 3H9V7H-9ZM-9 12H3V16H-9Z', '#4a66b8')],
+  office: [['M-9-9V-17Q-9-20-6-20H6Q9-20 9-17V-9H4V-15H-4V-9Z', STEEL], [box(-22, -10, 44, 29, 5), '#d2975a'], flat(box(-22, 1, 44, 4), '#8a5a34'), [box(-5, -2, 10, 10, 2), GOLD, null, 2]],
   emergency: [['M0-21L22 18H-22Z', RED], ['M0-8V5M0 11V12', 'none', null, 0]], specimen: [[box(-13, -12, 26, 32, 7), '#a56bff'], [box(-15, -20, 30, 9, 3), STEEL]], dropship: [['M0-22Q14-8 12 12H-12Q-14-8 0-22Z', WHITE], ['M-12 4L-20 18H-10ZM12 4L20 18H10Z', RED], [circle(0, -4, 5), SKY]],
   cockpit: [[circle(0, 0, 17) + circle(0, 0, 11), GOLD], ['M0-22V22M-22 0H22M-15-15L15 15M15-15L-15 15', 'none', null, 3.5], [circle(0, 0, 5), GOLD]],
 };
 SIGNS.kitchen = SIGNS.cafeteria;
+SIGNS.administration = SIGNS.admin;
+SIGNS.bay = SIGNS.dropship;
 const MONITOR: Part[] = [[box(-20, -17, 40, 27, 5), DARK], [box(-15, -12, 30, 17, 2), SKY, null, 0], ['M-10 18H10M0 11V17', 'none', null, 4]];
-function sign(ctx: Ctx, level: Level, id: string, room: Level['def']['rooms'][string]) {
-  const [x, y, w, h] = area(room.rects[0]), size = 40, cx = x + w / 2;
-  ctx.font = `600 ${size}px ${FONT}`;
-  const text = ctx.measureText(room.name).width, wide = text + 96, half = wide / 2 / TILE, mid = cx / TILE;
-  const things = [...level.vents, ...Object.keys(level.stations).map((id) => { const s = stationSpot(level, id); return { x: s.x / TILE, y: s.y / TILE }; })];
-  const free = (row: number) => !things.some((s) => Math.abs(s.y - row - 0.5) < 0.95 && Math.abs(s.x - mid) < half + 0.55)
-    && Array.from({ length: Math.ceil(half * 2) + 1 }, (_, i) => Math.floor(mid - half + i)).every((tx) => !level.blocksWalk(tx, row) && !level.blocksWalk(tx, row - 1));
-  let row = (y + h) / TILE - 1;
-  while (row > y / TILE && !free(row)) row--;
-  const cy = (row > y / TILE ? row + 0.5 : (y + h) / TILE - 0.5) * TILE;
-  put(ctx, [[box(cx - wide / 2, cy - 31, wide, 62, 13), '#15235f'], [box(cx - wide / 2 + 6, cy - 25, wide - 12, 50, 9), 'none', null, 0]], 0, 0, 1, 4);
-  put(ctx, (SIGNS[id] ?? MONITOR) as Part[], cx - wide / 2 + 38, cy, 0.86, 2.6);
+const PLATE = 0.76; // height of a name plate, in tiles
+/** Where each room has space for a big icon with its name below: as large and as close to the middle as furniture, panels and vents allow. In tiles. */
+const signSpots = once((level) => {
+  const { def } = level, taken: Rect[] = def.props.map(([, x0, y0, x1, y1]) => [x0 - 0.1, y0 - 0.2, x1 + 1.1, y1 + 1.15]);
+  for (const id of Object.keys(level.stations)) { const { x, y } = stationSpot(level, id), r = id.startsWith('scan') ? 0.85 : 0.56; taken.push([x / TILE - r, y / TILE - r, x / TILE + r, y / TILE + r]); }
+  for (const { x, y } of level.vents) taken.push([x - 0.55, y - 0.5, x + 0.55, y + 0.5]);
+  const ctx = document.createElement('canvas').getContext('2d')!;
+  ctx.font = `600 44px ${FONT}`;
+  return Object.entries(def.rooms).map(([id, { name, rects }]) => {
+    const wide = (ctx.measureText(name).width + 44) / TILE, [x0, y0, x1, y1] = [Math.min(...rects.map((r) => r[0])), Math.min(...rects.map((r) => r[1])), Math.max(...rects.map((r) => r[2])) + 1, Math.max(...rects.map((r) => r[3])) + 1];
+    /** Is there nothing but this room's floor between these edges? */
+    const free = (l: number, t: number, r: number, b: number) => [[l, t], [r, t], [l, b], [r, b], [(l + r) / 2, t], [(l + r) / 2, b]].every(([x, y]) => level.roomAt({ x, y }) === id && !level.blocksSight(Math.floor(x), Math.floor(y)))
+      && !taken.some((k) => k[0] < r && k[2] > l && k[1] < b && k[3] > t);
+    let best = { x: (x0 + x1) / 2, y: y1 - 2, size: 1, name, id }, score = -Infinity;
+    for (const size of [2.7, 2.3, 1.9, 1.5, 1.2]) for (let y = y0 + 0.1; y < y1; y += 0.25) for (let x = x0 + wide / 2; x <= x1 - wide / 2; x += 0.25) {
+      const worth = size * 2.4 - Math.hypot((x - (x0 + x1) / 2) * 1.4, y + (size + PLATE) / 2 - (y0 + y1) / 2);
+      if (worth > score && free(x - size / 2, y, x + size / 2, y + size) && free(x - wide / 2, y + size + 0.02, x + wide / 2, y + size + PLATE)) best = { x, y, size, name, id }, score = worth;
+    }
+    return { ...best, wide };
+  });
+});
+function sign(ctx: Ctx, { x, y, size, wide, name, id }: ReturnType<typeof signSpots>[number]) {
+  const cx = x * TILE, top = y * TILE, big = size * TILE, w = wide * TILE, plate = top + big + 4;
+  ctx.fillStyle = 'rgba(8,12,44,.2)';
+  ctx.beginPath();
+  ctx.arc(cx, top + big / 2, big / 2, 0, 7);
+  ctx.fill();
+  put(ctx, (SIGNS[id] ?? MONITOR) as Part[], cx, top + big / 2, big / 50, 2.4, 1);
+  put(ctx, [[box(-w / 2, 0, w, PLATE * TILE - 6, 15), '#15235f'], flat(box(-w / 2 + 12, 5, w - 24, 4, 2), 'rgba(255,255,255,.22)')], cx, plate, 1, 4.5);
+  ctx.font = `600 44px ${FONT}`;
   ctx.fillStyle = WHITE;
-  ctx.textAlign = 'left';
+  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(room.name, cx - wide / 2 + 70, cy + 3);
+  ctx.fillText(name, cx, plate + PLATE * TILE / 2);
 }
 
 /** The front of a wall: panels, a light strip and now and then a window or a pipe. */
@@ -581,12 +624,21 @@ function doorway(ctx: Ctx, level: Level, door: Rect, inside: Rect, accent: strin
 /** One-off decorations that make a map its own place. */
 function extras(ctx: Ctx, level: Level) {
   const { theme, table } = level.def, x = table.x * TILE, y = table.y * TILE;
-  if (theme === 'airship') { // the long red carpet, from the Main Hall down to the Promenade
+  if (theme === 'airship') { // the red carpet, shaped like a T: across the Main Hall, and from there down to the lower deck
+    const [x0, , x1] = level.def.rooms.main.rects[0], end = level.def.halls.find((hall) => hall.name === 'Promenade')!.rect[3] + 1;
+    const carpet = (inset: number) => {
+      const l = (x0 + 0.5) * TILE + inset, r = (x1 + 0.5) * TILE - inset, half = 1.95 * TILE - inset, top = y - 1.7 * TILE + inset, low = y + 1.7 * TILE - inset;
+      ctx.beginPath();
+      for (const [px, py] of [[l, top], [r, top], [r, low], [x + half, low], [x + half, end * TILE - inset], [x - half, end * TILE - inset], [x - half, low], [l, low]]) ctx.lineTo(px, py);
+      ctx.closePath();
+    };
+    carpet(0);
     ctx.fillStyle = '#c22f3f';
-    ctx.fillRect(30.1 * TILE, 3 * TILE, 3.8 * TILE, 17.5 * TILE);
+    ctx.fill();
+    carpet(15);
     ctx.strokeStyle = GOLD;
     ctx.lineWidth = 9;
-    ctx.strokeRect(30.1 * TILE + 14, 3 * TILE + 14, 3.8 * TILE - 28, 17.5 * TILE - 28);
+    ctx.stroke();
     return;
   }
   // rings around the meeting table

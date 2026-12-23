@@ -214,7 +214,7 @@ test('room counter: counts people and bodies in each room, without names', () =>
   const { game, p, act, go, kill } = ready(), { roomIds } = game.level;
   go(p[1], 'radar');
   act(p[1], 'panel', 'radar');
-  Object.assign(p[5], { x: 8, y: 30 });
+  Object.assign(p[5], { x: 12, y: 34 });
   kill(p[0], p[5]); // in Electrical
   const count = Object.fromEntries(game.snapFor(p[1]).c!.map((n, i) => [roomIds[i], n]));
   assert.deepEqual([count.electrical, count.admin, count.navigation, count.storage], [2, 1, 1, 0]);

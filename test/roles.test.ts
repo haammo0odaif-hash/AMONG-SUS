@@ -51,8 +51,8 @@ test('a kill needs an alien, the cooldown, the distance and a clear line', () =>
   act(p[2], 'kill', p[1].id);
   assert.equal(p[1].out, null, 'crewmates cannot kill');
   near(p[2], p[4], 0.9);
-  Object.assign(p[1], { x: 36.5, y: 17.5 }); // Admin, right behind the wall of the Central Hall
-  Object.assign(p[0], { x: 33.5, y: 20.5 });
+  Object.assign(p[1], { x: 45.5, y: 18.4 }); // in Admin, right behind its upper wall
+  Object.assign(p[0], { x: 45.5, y: 16.6 });
   act(p[0], 'kill', p[1].id);
   Object.assign(p[1], { x: 40, y: 18.5 });
   near(p[0], p[1], -KILL_RANGES[1] - 1);

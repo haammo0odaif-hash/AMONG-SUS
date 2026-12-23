@@ -25,7 +25,7 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const answers = (ms: number) => fetch(`${SERVER}/health`, { cache: 'no-store', signal: AbortSignal.timeout(ms) }).then((r) => r.ok, () => false);
 
 /** Whether anything can be reached at all. Browsers call every Wi-Fi "online", so ask for a small file of this page, which never sleeps. */
-const connected = async () => navigator.onLine && fetch('/manifest.webmanifest', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(4000) }).then(() => true, () => false);
+const connected = async () => navigator.onLine && fetch('/manifest.json', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(4000) }).then(() => true, () => false);
 
 let knocking: Promise<void> | null = null;
 /** Resolves once the server answers. A free server sleeps while nobody plays, and needs about a minute to wake up. */
