@@ -1,10 +1,33 @@
-# Render reads this file: New > Blueprint, then pick this repository. The README explains the steps.
+# Render reads this file: New > Blueprint, then pick this repository. The README explains every step.
+# It describes two free services: the page the players open, and the game server that page talks to.
 services:
   - type: web
-    name: night-shift-sabotage
+    name: space-suspects-server
     runtime: node
     plan: free
-    # region: frankfurt   # Choose the one nearest to your players before the first deploy: oregon (default), ohio, virginia, frankfurt or singapore.
-    buildCommand: npm ci --include=dev && npm run build
+    region: frankfurt # the place nearest to your players: oregon, ohio, virginia, frankfurt or singapore. It can't be changed later
+    buildCommand: npm ci --omit=dev
     startCommand: node server/index.ts
-    healthCheckPath: /__healthcheck
+    healthCheckPath: /health
+    envVars:
+      - key: CLIENT_URL # the only page that may talk to the server
+        fromService:
+          type: web
+          name: space-suspects
+          envVarKey: RENDER_EXTERNAL_URL
+
+  - type: web
+    name: space-suspects
+    runtime: static
+    buildCommand: npm ci --include=dev && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_SERVER_URL # is written into the page while it is built
+        fromService:
+          type: web
+          name: space-suspects-server
+          envVarKey: RENDER_EXTERNAL_URL
+    headers:
+      - path: /assets/* # these files get a new name whenever their content changes
+        name: Cache-Control
+        value: public, max-age=31536000, immutable

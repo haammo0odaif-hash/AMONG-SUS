@@ -6,7 +6,7 @@ import { lobby, run } from './helpers.ts';
 test('no two players share a nickname or a color, but anyone may wear any hat', () => {
   const { game, p } = lobby(3);
   const join = (name: string, look = {}) => game.get(game.join({ key: `another-key-${name}-xxxx`, name, look }))!;
-  assert.throws(() => join('p1'), /taken/);
+  assert.equal(join('p1').name, 'p1 2');
   assert.throws(() => join('   '), /nickname/);
   const late = join('Late', { color: 0, hat: 1, skin: 2, visor: 3, pet: 4 });
   assert.equal(new Set([...p, late].map((q) => q.look.color)).size, 4);
@@ -28,8 +28,9 @@ test('nicknames are cut to 12 characters and stripped of control characters', ()
 
 test('no two nicknames look the same, and none is invisible', () => {
   const { game } = lobby(1);
-  const join = (name: string) => game.join({ key: 'the-second-player-key', name });
-  for (const same of ['p0', 'P\u200b0', 'P0\u2060', '\uff300']) assert.throws(() => join(same), /taken/, JSON.stringify(same));
+  const join = (name: string, key = name) => game.get(game.join({ key: `a-key-of-their-own-${key}`, name }))!.name;
+  assert.deepEqual(['p0', 'P\u200b0', 'P0\u2060', '\uff300'].map((same) => join(same).slice(-2)), [' 2', ' 3', ' 4', ' 5'], 'each gets a number of its own');
+  assert.deepEqual(['a', 'b'].map((key) => join('ABCDEFGHIJKL', key)), ['ABCDEFGHIJKL', 'ABCDEFGHIJ 2'], 'which has to fit, too');
   for (const blank of ['\u200b', '\u3164', ' \u00ad ']) assert.throws(() => join(blank), /nickname first/, JSON.stringify(blank));
 });
 

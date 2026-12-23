@@ -110,9 +110,11 @@ export class Game {
     }
     if (this.phase !== 'lobby') throw new Refused(this.players.some((p) => p.key === who.key) ? 'You were away too long, so this round went on without you. Join again when it ends.' : 'A round is running. Try again when it ends.');
     if (this.players.length >= MAX_PLAYERS) throw new Refused('This room is full.');
-    const name = clean(who.name, NAME_MAX);
-    if (!plain(name)) throw new Refused('Pick a nickname first.');
-    if (this.players.some((p) => plain(p.name) === plain(name))) throw new Refused('That nickname is taken in this room.');
+    const wish = clean(who.name, NAME_MAX);
+    if (!plain(wish)) throw new Refused('Pick a nickname first.');
+    // Several tabs of one browser share a saved nickname, so whoever comes later gets a number: Nova, Nova 2, Nova 3.
+    let name = wish;
+    for (let n = 2; this.players.some((p) => plain(p.name) === plain(name)); n++) name = `${clean(wish, NAME_MAX - ` ${n}`.length)} ${n}`;
     const look = dress(who.look), taken = this.players.map((p) => p.look.color);
     if (taken.includes(look.color)) look.color = COLORS.findIndex((_, i) => !taken.includes(i));
     const p: Player = { id: `p${++this.count}`, key: who.key, name, look, connected: true, awayUntil: 0, gone: false, ack: 0, budget: 0, ...LOBBY.seat(this.count % MAX_PLAYERS, MAX_PLAYERS), ...fresh() };

@@ -31,7 +31,8 @@ test('players join by code and see each other; seat keys stay private', async ()
 test('joining errors are readable, and codes work in any case', async () => {
   await assert.rejects(new Tester().enter(server.url, 'ZZZZZZ', 'Eve'), /No room has that code/);
   const host = await new Tester().enter(server.url, '', 'Ann');
-  await assert.rejects(new Tester().enter(server.url, host.view.code, 'ann'), /taken/);
+  const twin = await new Tester().enter(server.url, host.view.code, 'ann');
+  assert.deepEqual(twin.view.players.map((p) => p.name), ['Ann', 'ann 2']);
   await assert.rejects(new Tester().enter(server.url, host.view.code, ' '), /nickname/);
   assert.ok(await new Tester().enter(server.url, host.view.code.toLowerCase(), 'Bob'));
 });
